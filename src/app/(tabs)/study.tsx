@@ -60,13 +60,30 @@ export default function StudyScreen() {
           >
             <View style={styles.allCardContent}>
               <View style={styles.allCardIcon}>
-                <Ionicons name="library" size={32} color={colors.gold} />
+                <Ionicons name="shuffle" size={32} color={colors.gold} />
               </View>
               <View style={styles.allCardText}>
-                <Text style={styles.allCardTitle}>Todas as Matérias</Text>
-                <Text style={styles.allCardSubtitle}>15 perguntas aleatórias de todos os temas</Text>
+                <Text style={styles.allCardTitle}>Praticar Todas as Matérias</Text>
+                <Text style={styles.allCardSubtitle}>15 perguntas aleatórias com feedback</Text>
               </View>
               <Ionicons name="arrow-forward-circle" size={28} color={colors.gold} />
+            </View>
+          </Card>
+
+          <Card
+            variant="glass"
+            onPress={() => router.push('/questions' as any)}
+            style={styles.bankCard}
+          >
+            <View style={styles.allCardContent}>
+              <View style={[styles.allCardIcon, { backgroundColor: `${colors.teal}20` }]}>
+                <Ionicons name="library-outline" size={32} color={colors.teal} />
+              </View>
+              <View style={styles.allCardText}>
+                <Text style={styles.allCardTitle}>Banco de Questões</Text>
+                <Text style={styles.allCardSubtitle}>Consulta todas as 294 perguntas e respostas</Text>
+              </View>
+              <Ionicons name="arrow-forward-circle" size={28} color={colors.teal} />
             </View>
           </Card>
         </MotiView>
@@ -137,6 +154,10 @@ const styles = StyleSheet.create({
   },
   allCard: {
     padding: spacing.lg,
+  },
+  bankCard: {
+    padding: spacing.lg,
+    marginTop: spacing.md,
   },
   allCardContent: {
     flexDirection: 'row',

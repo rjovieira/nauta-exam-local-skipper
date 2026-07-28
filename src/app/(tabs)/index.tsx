@@ -15,7 +15,7 @@ const EXAM_MODES = [
     id: 'real' as const,
     title: 'Exame Real',
     subtitle: 'Simulação oficial do exame',
-    description: '30 perguntas • 180 minutos • Sem feedback',
+    description: '40 perguntas • 180 minutos • Sem feedback',
     icon: 'compass' as const,
     gradient: [colors.ocean, '#1A237E'] as const,
     iconColor: colors.sky,
@@ -38,6 +38,15 @@ const EXAM_MODES = [
     gradient: [colors.gold, '#E65100'] as const,
     iconColor: colors.sandLight,
   },
+  {
+    id: 'bank' as const,
+    title: 'Banco de Questões',
+    subtitle: 'Consulta todas as perguntas',
+    description: '294 perguntas • Respostas certas • Explicações',
+    icon: 'library' as const,
+    gradient: [colors.deepSea, '#1E293B'] as const,
+    iconColor: colors.gold,
+  },
 ];
 
 export default function HomeScreen() {
@@ -45,8 +54,10 @@ export default function HomeScreen() {
   const { startExam } = useExam();
   const insets = useSafeAreaInsets();
 
-  const handleModeSelect = (mode: 'real' | 'study' | 'custom') => {
-    if (mode === 'custom') {
+  const handleModeSelect = (mode: 'real' | 'study' | 'custom' | 'bank') => {
+    if (mode === 'bank') {
+      router.push('/questions' as any);
+    } else if (mode === 'custom') {
       router.push('/exam/setup');
     } else {
       startExam(mode);
@@ -124,14 +135,14 @@ export default function HomeScreen() {
         >
           <View style={styles.statCard}>
             <Ionicons name="help-circle-outline" size={24} color={colors.ocean} />
-            <Text style={styles.statNumber}>30</Text>
+            <Text style={styles.statNumber}>294</Text>
             <Text style={styles.statLabel}>Perguntas</Text>
           </View>
           <View style={styles.statDivider} />
           <View style={styles.statCard}>
-            <Ionicons name="layers-outline" size={24} color={colors.teal} />
-            <Text style={styles.statNumber}>7</Text>
-            <Text style={styles.statLabel}>Matérias</Text>
+            <Ionicons name="document-text-outline" size={24} color={colors.teal} />
+            <Text style={styles.statNumber}>40</Text>
+            <Text style={styles.statLabel}>Exame Real</Text>
           </View>
           <View style={styles.statDivider} />
           <View style={styles.statCard}>

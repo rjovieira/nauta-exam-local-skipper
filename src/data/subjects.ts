@@ -19,8 +19,19 @@ export const SUBJECTS: Record<SubjectKey, SubjectInfo> = {
 };
 
 export const SUBJECT_KEYS = Object.keys(SUBJECTS) as SubjectKey[];
+
+export const SUBJECT_WEIGHTS: Record<SubjectKey, number> = {
+  rieam: 8,
+  navigation: 7,
+  safety: 6,
+  communications: 5,
+  meteorology: 3,
+  tides: 2,
+  legislation: 2,
+};
+
 export const OVERALL_MIN_PASS = 60;
-export const REAL_EXAM_QUESTION_COUNT = 30;
+export const REAL_EXAM_QUESTION_COUNT = 40;
 export const REAL_EXAM_TIME_MINUTES = 180;
 
 export function getSubjectInfo(subjectKey: string): SubjectInfo {

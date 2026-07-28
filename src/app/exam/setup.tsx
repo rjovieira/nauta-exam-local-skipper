@@ -10,7 +10,7 @@ import Card from '@/components/ui/Card';
 import Button from '@/components/ui/Button';
 import { colors, spacing, fontSize, fontFamily, borderRadius } from '@/utils/theme';
 
-const QUESTION_COUNTS = [10, 15, 20, 25, 30];
+const QUESTION_COUNTS = [10, 15, 20, 30, 40];
 const TIME_OPTIONS = [
   { label: 'Sem limite', value: null },
   { label: '30 min', value: 30 * 60 },

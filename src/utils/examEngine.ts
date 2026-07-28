@@ -1,4 +1,4 @@
-import { SubjectKey } from '../data/subjects';
+import { SubjectKey, SUBJECT_KEYS, SUBJECT_WEIGHTS } from '../data/subjects';
 
 export interface Question {
   id: string;
@@ -41,26 +41,100 @@ export interface AnswerRecord {
 }
 
 /**
- * Shuffle and select questions for an exam
+ * Shuffle and select questions for an exam proportionally weighted by subject
  */
 export function selectQuestions(
   allQuestions: Question[],
   count: number,
   subjects?: SubjectKey[]
 ): Question[] {
-  let filtered = allQuestions;
-  if (subjects && subjects.length > 0) {
-    filtered = allQuestions.filter(q => subjects.includes(q.subject));
+  const targetSubjects = (subjects && subjects.length > 0) ? subjects : SUBJECT_KEYS;
+
+  // Group available questions by subject
+  const poolBySubject: Record<string, Question[]> = {};
+  targetSubjects.forEach(s => {
+    poolBySubject[s] = [];
+  });
+
+  allQuestions.forEach(q => {
+    if (poolBySubject[q.subject]) {
+      poolBySubject[q.subject].push(q);
+    }
+  });
+
+  // Calculate total weight of active subjects
+  let totalWeight = 0;
+  targetSubjects.forEach(s => {
+    totalWeight += SUBJECT_WEIGHTS[s] || 1;
+  });
+
+  const exactCounts: Record<string, number> = {};
+  const allocatedCounts: Record<string, number> = {};
+  let totalAllocated = 0;
+
+  targetSubjects.forEach(s => {
+    const weight = SUBJECT_WEIGHTS[s] || 1;
+    const exact = (count * weight) / totalWeight;
+    exactCounts[s] = exact;
+    const floor = Math.floor(exact);
+    const initial = (count >= targetSubjects.length) ? Math.max(1, floor) : floor;
+    allocatedCounts[s] = Math.min(initial, poolBySubject[s].length);
+    totalAllocated += allocatedCounts[s];
+  });
+
+  // Adjust remaining allocation using Hamilton / largest remainder method
+  if (totalAllocated < count) {
+    const remainders = targetSubjects
+      .map(s => ({
+        subject: s,
+        rem: exactCounts[s] - allocatedCounts[s],
+        available: poolBySubject[s].length - allocatedCounts[s],
+      }))
+      .filter(r => r.available > 0);
+
+    remainders.sort((a, b) => b.rem - a.rem);
+
+    let diff = count - totalAllocated;
+    for (let i = 0; i < diff && remainders.length > 0; i++) {
+      const item = remainders[i % remainders.length];
+      allocatedCounts[item.subject]++;
+      item.available--;
+    }
+  } else if (totalAllocated > count) {
+    const overAllocated = targetSubjects
+      .map(s => ({
+        subject: s,
+        rem: allocatedCounts[s] - exactCounts[s],
+      }))
+      .filter(r => allocatedCounts[r.subject] > 1);
+
+    overAllocated.sort((a, b) => b.rem - a.rem);
+
+    let diff = totalAllocated - count;
+    for (let i = 0; i < diff && overAllocated.length > 0; i++) {
+      const item = overAllocated[i % overAllocated.length];
+      allocatedCounts[item.subject]--;
+    }
   }
-  
-  // Fisher-Yates shuffle
-  const shuffled = [...filtered];
-  for (let i = shuffled.length - 1; i > 0; i--) {
+
+  // Shuffle questions in each subject's pool and pick allocated count
+  const selectedQuestions: Question[] = [];
+  targetSubjects.forEach(s => {
+    const pool = [...poolBySubject[s]];
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [pool[i], pool[j]] = [pool[j], pool[i]];
+    }
+    selectedQuestions.push(...pool.slice(0, allocatedCounts[s]));
+  });
+
+  // Final Fisher-Yates shuffle to mix subjects naturally
+  for (let i = selectedQuestions.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
-    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+    [selectedQuestions[i], selectedQuestions[j]] = [selectedQuestions[j], selectedQuestions[i]];
   }
-  
-  return shuffled.slice(0, Math.min(count, shuffled.length));
+
+  return selectedQuestions;
 }
 
 /**
