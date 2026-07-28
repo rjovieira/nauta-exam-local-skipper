@@ -1,3 +1,4 @@
+/* eslint-disable react-hooks/immutability */
 import React from 'react';
 import { Text, StyleSheet, Pressable } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';

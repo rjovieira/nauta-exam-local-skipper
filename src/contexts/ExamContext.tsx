@@ -82,7 +82,7 @@ function examReducer(state: ExamState, action: ExamAction): ExamState {
   switch (action.type) {
     case 'START_EXAM': {
       const config = action.config || getDefaultConfig(action.mode);
-      const allQuestions = questionsData.questions as Question[];
+      const allQuestions = questionsData.questions as unknown as Question[];
       const selected = selectQuestions(
         allQuestions,
         config.questionCount,
@@ -217,12 +217,17 @@ export function ExamProvider({ children }: { children: React.ReactNode }) {
     };
   }, [state.isStarted, state.isFinished]);
 
+  const finishExam = useCallback(async () => {
+    dispatch({ type: 'FINISH_EXAM' });
+    // Save result (we'll get it from the next render)
+  }, []);
+
   // Auto-finish when timer runs out
   useEffect(() => {
     if (state.timeRemaining !== null && state.timeRemaining <= 0 && !state.isFinished && state.isStarted) {
       finishExam();
     }
-  }, [state.timeRemaining]);
+  }, [state.timeRemaining, state.isFinished, state.isStarted, finishExam]);
 
   const startExam = useCallback((mode: ExamMode, config?: ExamConfig) => {
     dispatch({ type: 'START_EXAM', mode, config });
@@ -242,11 +247,6 @@ export function ExamProvider({ children }: { children: React.ReactNode }) {
 
   const goToQuestion = useCallback((index: number) => {
     dispatch({ type: 'GO_TO_QUESTION', index });
-  }, []);
-
-  const finishExam = useCallback(async () => {
-    dispatch({ type: 'FINISH_EXAM' });
-    // Save result (we'll get it from the next render)
   }, []);
 
   // Save result when exam finishes

@@ -2,7 +2,7 @@ import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import { MotiView } from 'moti';
 import { Question } from '@/utils/examEngine';
-import { SUBJECTS } from '@/data/subjects';
+import { getSubjectInfo } from '@/data/subjects';
 import Badge from '@/components/ui/Badge';
 import { colors, spacing, fontSize, fontFamily, borderRadius } from '@/utils/theme';
 
@@ -13,7 +13,7 @@ interface QuestionCardProps {
 }
 
 export default function QuestionCard({ question, index, total }: QuestionCardProps) {
-  const subject = SUBJECTS[question.subject];
+  const subject = getSubjectInfo(question.subject);
 
   return (
     <MotiView

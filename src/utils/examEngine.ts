@@ -8,7 +8,8 @@ export interface Question {
   correctAnswer: number;
   explanation: string;
   difficulty: 'easy' | 'medium' | 'hard';
-  assets: string | null;
+  assets?: string | null;
+  type?: string;
 }
 
 export interface ExamResult {

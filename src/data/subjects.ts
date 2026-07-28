@@ -22,3 +22,11 @@ export const SUBJECT_KEYS = Object.keys(SUBJECTS) as SubjectKey[];
 export const OVERALL_MIN_PASS = 60;
 export const REAL_EXAM_QUESTION_COUNT = 30;
 export const REAL_EXAM_TIME_MINUTES = 180;
+
+export function getSubjectInfo(subjectKey: string): SubjectInfo {
+  if (subjectKey && subjectKey in SUBJECTS) {
+    return SUBJECTS[subjectKey as SubjectKey];
+  }
+  return SUBJECTS.safety;
+}
+

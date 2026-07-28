@@ -6,7 +6,7 @@ import { MotiView } from 'moti';
 import Animated, { useSharedValue, useAnimatedStyle, withTiming, withDelay, Easing } from 'react-native-reanimated';
 import { Ionicons } from '@expo/vector-icons';
 import { useExam } from '@/contexts/ExamContext';
-import { SUBJECTS } from '@/data/subjects';
+import { getSubjectInfo } from '@/data/subjects';
 import { formatTime } from '@/utils/examEngine';
 import ResultsChart from '@/components/exam/ResultsChart';
 import Card from '@/components/ui/Card';
@@ -156,7 +156,7 @@ export default function ResultsScreen() {
           {result.answers.map((answer, index) => {
             const question = state.questions[index];
             if (!question) return null;
-            const subject = SUBJECTS[question.subject];
+            const subject = getSubjectInfo(question.subject);
             return (
               <Card key={answer.questionId} style={styles.reviewCard}>
                 <View style={styles.reviewHeader}>
