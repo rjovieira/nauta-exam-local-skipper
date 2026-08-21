@@ -1,15 +1,41 @@
-import React, { createContext, useContext, useReducer, useCallback, useRef, useEffect } from 'react';
-import { Question, ExamResult, calculateResults, selectQuestions } from '@/utils/examEngine';
-import { SUBJECTS, SubjectKey, REAL_EXAM_QUESTION_COUNT, REAL_EXAM_TIME_MINUTES } from '@/data/subjects';
-import questionsData from '@/data/questions.json';
-import { saveExamResult } from '@/utils/storage';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useReducer,
+  useRef,
+} from 'react';
 
-export type ExamMode = 'real' | 'study' | 'custom';
+import {
+  Question,
+  ExamResult,
+  ExamResultMode,
+  calculateResults,
+  selectQuestions,
+} from '@/utils/examEngine';
+import {
+  SUBJECTS,
+  SubjectKey,
+  REAL_EXAM_QUESTION_COUNT,
+  REAL_EXAM_TIME_MINUTES,
+} from '@/data/subjects';
+import questionsData from '@/data/questions.json';
+import { getMastery, getSettings, recordMastery, saveExamResult } from '@/utils/storage';
+import { pushResult } from '@/services/sync';
+import { useAuth } from './AuthContext';
+
+export const ALL_QUESTIONS = questionsData.questions as unknown as Question[];
+
+export type ExamMode = ExamResultMode;
 
 export interface ExamConfig {
   questionCount: number;
   subjects: SubjectKey[];
-  timeLimit: number | null; // in seconds, null = no limit
+  /** In seconds; null means untimed. */
+  timeLimit: number | null;
+  /** Fixed pool for drill / bookmark sessions. */
+  restrictToIds?: string[];
 }
 
 interface ExamState {
@@ -21,13 +47,16 @@ interface ExamState {
   timeSpent: number;
   isFinished: boolean;
   isStarted: boolean;
+  /** True while questions are being selected (mastery lookup is async). */
+  isPreparing: boolean;
   config: ExamConfig;
   result: ExamResult | null;
-  showFeedback: boolean; // for study mode
+  showFeedback: boolean;
 }
 
 type ExamAction =
-  | { type: 'START_EXAM'; mode: ExamMode; config?: ExamConfig }
+  | { type: 'PREPARE' }
+  | { type: 'START_EXAM'; mode: ExamMode; config: ExamConfig; questions: Question[] }
   | { type: 'ANSWER_QUESTION'; questionIndex: number; answerIndex: number }
   | { type: 'NEXT_QUESTION' }
   | { type: 'PREV_QUESTION' }
@@ -46,6 +75,7 @@ const initialState: ExamState = {
   timeSpent: 0,
   isFinished: false,
   isStarted: false,
+  isPreparing: false,
   config: {
     questionCount: REAL_EXAM_QUESTION_COUNT,
     subjects: [],
@@ -55,7 +85,7 @@ const initialState: ExamState = {
   showFeedback: false,
 };
 
-function getDefaultConfig(mode: ExamMode): ExamConfig {
+export function getDefaultConfig(mode: ExamMode): ExamConfig {
   switch (mode) {
     case 'real':
       return {
@@ -64,80 +94,58 @@ function getDefaultConfig(mode: ExamMode): ExamConfig {
         timeLimit: REAL_EXAM_TIME_MINUTES * 60,
       };
     case 'study':
-      return {
-        questionCount: 10,
-        subjects: [],
-        timeLimit: null,
-      };
+      return { questionCount: 10, subjects: [], timeLimit: null };
+    case 'drill':
+      return { questionCount: 15, subjects: [], timeLimit: null };
     case 'custom':
-      return {
-        questionCount: 20,
-        subjects: [],
-        timeLimit: null,
-      };
+    default:
+      return { questionCount: 20, subjects: [], timeLimit: null };
   }
 }
 
 function examReducer(state: ExamState, action: ExamAction): ExamState {
   switch (action.type) {
-    case 'START_EXAM': {
-      const config = action.config || getDefaultConfig(action.mode);
-      const allQuestions = questionsData.questions as unknown as Question[];
-      const selected = selectQuestions(
-        allQuestions,
-        config.questionCount,
-        config.subjects.length > 0 ? config.subjects : undefined
-      );
+    case 'PREPARE':
+      return { ...initialState, isPreparing: true };
+
+    case 'START_EXAM':
       return {
         ...initialState,
         mode: action.mode,
-        questions: selected,
-        config,
-        timeRemaining: config.timeLimit,
+        questions: action.questions,
+        config: action.config,
+        timeRemaining: action.config.timeLimit,
         isStarted: true,
+        isPreparing: false,
         timeSpent: 0,
       };
-    }
-    case 'ANSWER_QUESTION': {
+
+    case 'ANSWER_QUESTION':
       return {
         ...state,
-        answers: {
-          ...state.answers,
-          [action.questionIndex]: action.answerIndex,
-        },
-        showFeedback: state.mode === 'study',
+        answers: { ...state.answers, [action.questionIndex]: action.answerIndex },
+        // Study and drill both teach as you go; the real exam stays silent.
+        showFeedback: state.mode === 'study' || state.mode === 'drill',
       };
-    }
-    case 'NEXT_QUESTION': {
+
+    case 'NEXT_QUESTION':
       if (state.currentIndex < state.questions.length - 1) {
-        return {
-          ...state,
-          currentIndex: state.currentIndex + 1,
-          showFeedback: false,
-        };
+        return { ...state, currentIndex: state.currentIndex + 1, showFeedback: false };
       }
       return state;
-    }
-    case 'PREV_QUESTION': {
+
+    case 'PREV_QUESTION':
       if (state.currentIndex > 0) {
-        return {
-          ...state,
-          currentIndex: state.currentIndex - 1,
-          showFeedback: false,
-        };
+        return { ...state, currentIndex: state.currentIndex - 1, showFeedback: false };
       }
       return state;
-    }
-    case 'GO_TO_QUESTION': {
+
+    case 'GO_TO_QUESTION':
       if (action.index >= 0 && action.index < state.questions.length) {
-        return {
-          ...state,
-          currentIndex: action.index,
-          showFeedback: false,
-        };
+        return { ...state, currentIndex: action.index, showFeedback: false };
       }
       return state;
-    }
+
     case 'TICK_TIMER': {
       if (state.timeRemaining !== null && state.timeRemaining > 0) {
         const newTime = state.timeRemaining - 1;
@@ -148,35 +156,34 @@ function examReducer(state: ExamState, action: ExamAction): ExamState {
           isFinished: newTime <= 0,
         };
       }
-      return {
-        ...state,
-        timeSpent: state.timeSpent + 1,
-      };
+      return { ...state, timeSpent: state.timeSpent + 1 };
     }
+
     case 'FINISH_EXAM': {
-      const subjectMinPass: Record<SubjectKey, number> = {} as Record<SubjectKey, number>;
+      if (state.isFinished && state.result) return state;
+      const subjectMinPass = {} as Record<SubjectKey, number>;
       Object.entries(SUBJECTS).forEach(([key, val]) => {
         subjectMinPass[key as SubjectKey] = val.minPass;
       });
-      const result = calculateResults(
-        state.questions,
-        state.answers,
-        state.mode || 'real',
-        state.timeSpent,
-        subjectMinPass
-      );
       return {
         ...state,
         isFinished: true,
-        result,
+        result: calculateResults(
+          state.questions,
+          state.answers,
+          state.mode || 'real',
+          state.timeSpent,
+          subjectMinPass,
+        ),
       };
     }
-    case 'SHOW_FEEDBACK': {
+
+    case 'SHOW_FEEDBACK':
       return { ...state, showFeedback: action.show };
-    }
-    case 'RESET': {
+
+    case 'RESET':
       return initialState;
-    }
+
     default:
       return state;
   }
@@ -184,12 +191,12 @@ function examReducer(state: ExamState, action: ExamAction): ExamState {
 
 interface ExamContextValue {
   state: ExamState;
-  startExam: (mode: ExamMode, config?: ExamConfig) => void;
+  startExam: (mode: ExamMode, config?: Partial<ExamConfig>) => Promise<number>;
   answerQuestion: (questionIndex: number, answerIndex: number) => void;
   nextQuestion: () => void;
   prevQuestion: () => void;
   goToQuestion: (index: number) => void;
-  finishExam: () => Promise<void>;
+  finishExam: () => void;
   resetExam: () => void;
   currentQuestion: Question | null;
   progress: number;
@@ -201,13 +208,12 @@ const ExamContext = createContext<ExamContextValue | null>(null);
 export function ExamProvider({ children }: { children: React.ReactNode }) {
   const [state, dispatch] = useReducer(examReducer, initialState);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const persistedResultId = useRef<string | null>(null);
+  const { user } = useAuth();
 
-  // Timer management
   useEffect(() => {
     if (state.isStarted && !state.isFinished) {
-      timerRef.current = setInterval(() => {
-        dispatch({ type: 'TICK_TIMER' });
-      }, 1000);
+      timerRef.current = setInterval(() => dispatch({ type: 'TICK_TIMER' }), 1000);
     }
     return () => {
       if (timerRef.current) {
@@ -217,53 +223,99 @@ export function ExamProvider({ children }: { children: React.ReactNode }) {
     };
   }, [state.isStarted, state.isFinished]);
 
-  const finishExam = useCallback(async () => {
+  const finishExam = useCallback(() => {
     dispatch({ type: 'FINISH_EXAM' });
-    // Save result (we'll get it from the next render)
   }, []);
 
-  // Auto-finish when timer runs out
+  // Auto-finish when the countdown runs out.
   useEffect(() => {
-    if (state.timeRemaining !== null && state.timeRemaining <= 0 && !state.isFinished && state.isStarted) {
+    if (
+      state.timeRemaining !== null &&
+      state.timeRemaining <= 0 &&
+      !state.isFinished &&
+      state.isStarted
+    ) {
       finishExam();
     }
   }, [state.timeRemaining, state.isFinished, state.isStarted, finishExam]);
 
-  const startExam = useCallback((mode: ExamMode, config?: ExamConfig) => {
-    dispatch({ type: 'START_EXAM', mode, config });
-  }, []);
+  /**
+   * Selecting questions needs the mastery table and settings, so this is
+   * async. Callers should await it before navigating to the exam screen.
+   * Resolves with the number of questions actually selected.
+   */
+  const startExam = useCallback(
+    async (mode: ExamMode, overrides?: Partial<ExamConfig>): Promise<number> => {
+      dispatch({ type: 'PREPARE' });
+
+      const config: ExamConfig = { ...getDefaultConfig(mode), ...overrides };
+
+      let weakQuestionIds: string[] = [];
+      let prioritiseWeak = false;
+      try {
+        const [settings, mastery] = await Promise.all([getSettings(), getMastery()]);
+        prioritiseWeak = settings.prioritiseWeakQuestions && mode !== 'real';
+        weakQuestionIds = Object.values(mastery)
+          .filter((record) => !record.lastCorrect)
+          .map((record) => record.questionId);
+      } catch {
+        // Weighting is an enhancement; plain random selection is fine.
+      }
+
+      const questions = selectQuestions(
+        ALL_QUESTIONS,
+        config.questionCount,
+        config.subjects.length > 0 ? config.subjects : undefined,
+        { weakQuestionIds, prioritiseWeak, restrictToIds: config.restrictToIds },
+      );
+
+      dispatch({ type: 'START_EXAM', mode, config, questions });
+      return questions.length;
+    },
+    [],
+  );
 
   const answerQuestion = useCallback((questionIndex: number, answerIndex: number) => {
     dispatch({ type: 'ANSWER_QUESTION', questionIndex, answerIndex });
   }, []);
 
-  const nextQuestion = useCallback(() => {
-    dispatch({ type: 'NEXT_QUESTION' });
-  }, []);
+  const nextQuestion = useCallback(() => dispatch({ type: 'NEXT_QUESTION' }), []);
+  const prevQuestion = useCallback(() => dispatch({ type: 'PREV_QUESTION' }), []);
+  const goToQuestion = useCallback(
+    (index: number) => dispatch({ type: 'GO_TO_QUESTION', index }),
+    [],
+  );
+  const resetExam = useCallback(() => dispatch({ type: 'RESET' }), []);
 
-  const prevQuestion = useCallback(() => {
-    dispatch({ type: 'PREV_QUESTION' });
-  }, []);
-
-  const goToQuestion = useCallback((index: number) => {
-    dispatch({ type: 'GO_TO_QUESTION', index });
-  }, []);
-
-  // Save result when exam finishes
+  // Persist once per finished attempt: history, mastery, then cloud mirror.
   useEffect(() => {
-    if (state.result) {
-      saveExamResult(state.result);
-    }
-  }, [state.result]);
+    const result = state.result;
+    if (!result || persistedResultId.current === result.id) return;
+    persistedResultId.current = result.id;
 
-  const resetExam = useCallback(() => {
-    dispatch({ type: 'RESET' });
-  }, []);
+    const questionsById = new Map(state.questions.map((q) => [q.id, q]));
+
+    (async () => {
+      await saveExamResult(result);
+      await recordMastery(
+        result.answers
+          // Unanswered questions carry no signal about what the user knows.
+          .filter((answer) => answer.selectedAnswer !== null)
+          .map((answer) => ({
+            questionId: answer.questionId,
+            subject: questionsById.get(answer.questionId)?.subject ?? 'safety',
+            isCorrect: answer.isCorrect,
+          })),
+      );
+      await pushResult(result, user?.id ?? null);
+    })().catch((error) => {
+      console.warn('[exam] failed to persist result', error);
+    });
+  }, [state.result, state.questions, user?.id]);
 
   const currentQuestion = state.questions[state.currentIndex] || null;
-  const progress = state.questions.length > 0
-    ? (state.currentIndex + 1) / state.questions.length
-    : 0;
+  const progress =
+    state.questions.length > 0 ? (state.currentIndex + 1) / state.questions.length : 0;
   const answeredCount = Object.keys(state.answers).length;
 
   return (

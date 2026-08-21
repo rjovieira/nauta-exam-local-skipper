@@ -1,45 +1,61 @@
-import React, { useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, Alert, Platform, Modal } from 'react-native';
-import { useRouter, useLocalSearchParams } from 'expo-router';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useExam, ExamMode } from '@/contexts/ExamContext';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+
+import Screen from '@/components/ui/Screen';
+import Button from '@/components/ui/Button';
+import Sheet from '@/components/ui/Sheet';
 import ExamHeader from '@/components/exam/ExamHeader';
 import QuestionCard from '@/components/exam/QuestionCard';
 import AnswerOption from '@/components/exam/AnswerOption';
 import FeedbackCard from '@/components/exam/FeedbackCard';
-import Button from '@/components/ui/Button';
-import { Ionicons } from '@expo/vector-icons';
-import { colors, spacing, fontSize, fontFamily, borderRadius } from '@/utils/theme';
+import ReportQuestionSheet from '@/components/report/ReportQuestionSheet';
+import { useExam, type ExamMode } from '@/contexts/ExamContext';
+import { getBookmarks, toggleBookmark } from '@/utils/storage';
+import { useAppTheme } from '@/theme';
 
 export default function ExamScreen() {
   const router = useRouter();
+  const theme = useAppTheme();
   const { mode } = useLocalSearchParams<{ mode: string }>();
-  const insets = useSafeAreaInsets();
   const {
     state,
     currentQuestion,
     answerQuestion,
     nextQuestion,
     prevQuestion,
+    goToQuestion,
     finishExam,
     resetExam,
-    progress,
     answeredCount,
   } = useExam();
 
-  const [exitModalVisible, setExitModalVisible] = useState(false);
-  const [finishModalVisible, setFinishModalVisible] = useState(false);
+  const [exitVisible, setExitVisible] = useState(false);
+  const [finishVisible, setFinishVisible] = useState(false);
+  const [navigatorVisible, setNavigatorVisible] = useState(false);
+  const [reportVisible, setReportVisible] = useState(false);
+  const [bookmarks, setBookmarks] = useState<string[]>([]);
 
   const examMode = (mode || 'real') as ExamMode;
-  const isStudyMode = examMode === 'study';
+  // Study and drill teach as you go; the real exam withholds feedback.
+  const isTutorMode = examMode === 'study' || examMode === 'drill';
   const currentAnswer = state.answers[state.currentIndex];
   const hasAnswered = currentAnswer !== undefined;
   const isLastQuestion = state.currentIndex === state.questions.length - 1;
 
-  const handleAnswer = (answerIndex: number) => {
-    if (isStudyMode && hasAnswered) return; // Already answered in study mode
-    answerQuestion(state.currentIndex, answerIndex);
-  };
+  useEffect(() => {
+    getBookmarks().then(setBookmarks);
+  }, []);
+
+  const handleFinish = useCallback(() => {
+    if (!isTutorMode && answeredCount < state.questions.length) {
+      setFinishVisible(true);
+      return;
+    }
+    finishExam();
+    router.replace('/exam/results');
+  }, [isTutorMode, answeredCount, state.questions.length, finishExam, router]);
 
   const handleNext = () => {
     if (isLastQuestion) {
@@ -49,328 +65,302 @@ export default function ExamScreen() {
     }
   };
 
-  const handleFinish = async () => {
-    if (!isStudyMode && answeredCount < state.questions.length) {
-      setFinishModalVisible(true);
-    } else {
-      await finishExam();
-      router.replace('/exam/results');
-    }
+  const handleExit = () => {
+    resetExam();
+    setExitVisible(false);
+    router.replace('/(tabs)');
   };
 
-  const handleClose = () => {
-    setExitModalVisible(true);
-  };
+  // Keyboard shortcuts make the web build genuinely usable with a keyboard.
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !currentQuestion) return;
+    const onKey = (event: KeyboardEvent) => {
+      const key = event.key.toLowerCase();
+      if (['1', '2', '3', '4'].includes(key)) {
+        const index = Number(key) - 1;
+        if (index < currentQuestion.options.length && !(isTutorMode && hasAnswered)) {
+          answerQuestion(state.currentIndex, index);
+        }
+      } else if (['a', 'b', 'c', 'd'].includes(key)) {
+        const index = key.charCodeAt(0) - 97;
+        if (index < currentQuestion.options.length && !(isTutorMode && hasAnswered)) {
+          answerQuestion(state.currentIndex, index);
+        }
+      } else if (event.key === 'ArrowRight' || event.key === 'Enter') {
+        handleNext();
+      } else if (event.key === 'ArrowLeft') {
+        prevQuestion();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
 
-  if (!currentQuestion || state.questions.length === 0) {
+  const styles = useMemo(
+    () =>
+      StyleSheet.create({
+        center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: theme.spacing.md },
+        centerText: { ...theme.type.body, color: theme.colors.textMuted, textAlign: 'center' },
+        options: { marginTop: theme.spacing.lg },
+        feedback: { marginTop: theme.spacing.md },
+        hint: {
+          ...theme.type.caption,
+          color: theme.colors.textMuted,
+          textAlign: 'center',
+          marginTop: theme.spacing.lg,
+        },
+        footer: { flexDirection: 'row', alignItems: 'center', gap: theme.spacing.sm },
+        footerSide: { flex: 1 },
+        navButton: {
+          width: 48,
+          height: 48,
+          borderRadius: theme.radius.md,
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundColor: theme.colors.bgSunken,
+        },
+        gridSheet: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.spacing.sm },
+        gridCell: {
+          width: 46,
+          height: 46,
+          borderRadius: theme.radius.md,
+          alignItems: 'center',
+          justifyContent: 'center',
+          borderWidth: 1.5,
+        },
+        gridCellText: { ...theme.type.label },
+        sheetBody: { ...theme.type.body, color: theme.colors.textSecondary },
+      }),
+    [theme],
+  );
+
+  if (state.isPreparing || (state.isStarted && state.questions.length === 0)) {
     return (
-      <View style={[styles.container, styles.errorContainer, { paddingTop: insets.top }]}>
-        <Ionicons name="alert-circle-outline" size={48} color={colors.coral} />
-        <Text style={styles.errorText}>Nenhuma pergunta disponível</Text>
-        <Button
-          title="Voltar"
-          onPress={() => {
-            resetExam();
-            if (Platform.OS === 'web') {
-              router.replace('/');
-            } else {
-              router.dismissAll();
-            }
-          }}
-          variant="secondary"
-        />
-      </View>
+      <Screen width="content" scroll={false}>
+        <View style={styles.center}>
+          <ActivityIndicator size="large" color={theme.colors.primary} />
+          <Text style={styles.centerText}>A preparar as perguntas…</Text>
+        </View>
+      </Screen>
     );
   }
 
-  return (
-    <View style={[styles.container, { paddingTop: insets.top }]}>
-      <ExamHeader
-        currentIndex={state.currentIndex}
-        totalQuestions={state.questions.length}
-        timeRemaining={state.timeRemaining}
-        answeredCount={answeredCount}
-        onClose={handleClose}
-      />
+  if (!currentQuestion) {
+    return (
+      <Screen width="content" scroll={false}>
+        <View style={styles.center}>
+          <Ionicons name="alert-circle-outline" size={44} color={theme.colors.danger} />
+          <Text style={styles.centerText}>
+            Não há perguntas para esta sessão. Volta atrás e tenta outra configuração.
+          </Text>
+          <Button title="Voltar ao início" onPress={handleExit} variant="secondary" />
+        </View>
+      </Screen>
+    );
+  }
 
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
+  const showResult = isTutorMode && hasAnswered;
+  const isBookmarked = bookmarks.includes(currentQuestion.id);
+
+  return (
+    <>
+      <Screen
+        width="content"
+        header={
+          <ExamHeader
+            currentIndex={state.currentIndex}
+            totalQuestions={state.questions.length}
+            timeRemaining={state.timeRemaining}
+            answeredCount={answeredCount}
+            onClose={() => setExitVisible(true)}
+          />
+        }
+        footer={
+          <View style={styles.footer}>
+            <Pressable
+              onPress={prevQuestion}
+              disabled={state.currentIndex === 0}
+              style={[styles.navButton, state.currentIndex === 0 && { opacity: 0.4 }]}
+              accessibilityRole="button"
+              accessibilityLabel="Pergunta anterior"
+            >
+              <Ionicons name="chevron-back" size={22} color={theme.colors.text} />
+            </Pressable>
+
+            <Pressable
+              onPress={() => setNavigatorVisible(true)}
+              style={styles.navButton}
+              accessibilityRole="button"
+              accessibilityLabel="Ver todas as perguntas"
+            >
+              <Ionicons name="grid-outline" size={20} color={theme.colors.text} />
+            </Pressable>
+
+            <View style={styles.footerSide}>
+              <Button
+                title={isLastQuestion ? 'Terminar' : 'Seguinte'}
+                onPress={handleNext}
+                disabled={isTutorMode && !hasAnswered}
+                fullWidth
+                iconRight={
+                  <Ionicons
+                    name={isLastQuestion ? 'flag' : 'chevron-forward'}
+                    size={18}
+                    color="#FFFFFF"
+                  />
+                }
+              />
+            </View>
+          </View>
+        }
       >
         <QuestionCard
           question={currentQuestion}
           index={state.currentIndex}
           total={state.questions.length}
+          bookmarked={isBookmarked}
+          onToggleBookmark={async () => setBookmarks(await toggleBookmark(currentQuestion.id))}
         />
 
-        <View style={styles.optionsContainer}>
+        <View style={styles.options}>
           {currentQuestion.options.map((option, index) => (
             <AnswerOption
-              key={index}
+              key={`${currentQuestion.id}-${index}`}
               text={option}
               index={index}
               isSelected={currentAnswer === index}
               isCorrect={index === currentQuestion.correctAnswer}
-              showResult={isStudyMode && hasAnswered}
-              onPress={() => handleAnswer(index)}
-              disabled={isStudyMode && hasAnswered}
+              showResult={showResult}
+              disabled={showResult}
+              onPress={() => {
+                if (showResult) return;
+                answerQuestion(state.currentIndex, index);
+              }}
             />
           ))}
         </View>
 
-        {/* Study mode feedback */}
-        {isStudyMode && hasAnswered && (
-          <FeedbackCard
-            isCorrect={currentAnswer === currentQuestion.correctAnswer}
-            explanation={currentQuestion.explanation}
-          />
-        )}
-      </ScrollView>
-
-      {/* Navigation Footer */}
-      <View style={[styles.footer, { paddingBottom: insets.bottom + spacing.sm }]}>
-        {isStudyMode ? (
-          <View style={styles.studyNav}>
-            <Button
-              title="Anterior"
-              variant="ghost"
-              size="md"
-              onPress={prevQuestion}
-              disabled={state.currentIndex === 0}
-              icon={<Ionicons name="chevron-back" size={20} color={state.currentIndex === 0 ? colors.storm : colors.ocean} />}
+        {showResult ? (
+          <View style={styles.feedback}>
+            <FeedbackCard
+              isCorrect={currentAnswer === currentQuestion.correctAnswer}
+              explanation={currentQuestion.explanation}
+              onReport={() => setReportVisible(true)}
             />
-            <Text style={styles.navIndicator}>
-              {state.currentIndex + 1} / {state.questions.length}
-            </Text>
-            {isLastQuestion ? (
-              <Button
-                title="Resultados"
-                variant="primary"
-                size="md"
-                onPress={handleFinish}
-                disabled={!hasAnswered}
-                icon={<Ionicons name="flag" size={20} color={colors.white} />}
-              />
-            ) : (
-              <Button
-                title="Seguinte"
-                variant="primary"
-                size="md"
-                onPress={handleNext}
-                disabled={!hasAnswered}
-                icon={<Ionicons name="chevron-forward" size={20} color={colors.white} />}
-              />
-            )}
           </View>
-        ) : (
-          <View style={styles.examNav}>
-            <View style={styles.examNavLeft}>
-              {state.currentIndex > 0 && (
-                <Button
-                  title="Anterior"
-                  variant="ghost"
-                  size="md"
-                  onPress={prevQuestion}
-                  icon={<Ionicons name="chevron-back" size={20} color={colors.ocean} />}
-                />
-              )}
-            </View>
-            {isLastQuestion ? (
-              <Button
-                title="Terminar Exame"
-                variant="primary"
-                size="md"
-                onPress={handleFinish}
-                icon={<Ionicons name="flag" size={20} color={colors.white} />}
-              />
-            ) : (
-              <Button
-                title="Seguinte"
-                variant="primary"
-                size="md"
-                onPress={handleNext}
-                icon={<Ionicons name="chevron-forward" size={20} color={colors.white} />}
-              />
-            )}
-          </View>
-        )}
-      </View>
+        ) : null}
 
-      {/* Custom Exit Modal */}
-      <Modal
-        visible={exitModalVisible}
-        transparent={true}
-        animationType="fade"
-        onRequestClose={() => setExitModalVisible(false)}
+        {Platform.OS === 'web' ? (
+          <Text style={styles.hint}>
+            Atalhos: A–D ou 1–4 para responder · ← → para navegar
+          </Text>
+        ) : null}
+      </Screen>
+
+      <Sheet
+        visible={navigatorVisible}
+        onClose={() => setNavigatorVisible(false)}
+        title="Perguntas"
+        subtitle={`${answeredCount} de ${state.questions.length} respondidas`}
       >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <View style={styles.modalHeader}>
-              <Ionicons name="warning-outline" size={28} color={colors.gold} />
-              <Text style={styles.modalTitle}>Sair do Exame?</Text>
-            </View>
-            <Text style={styles.modalMessage}>
-              O teu progresso será perdido. Tens a certeza que queres sair?
-            </Text>
-            <View style={styles.modalButtons}>
-              <Button
-                title="Cancelar"
-                variant="ghost"
-                onPress={() => setExitModalVisible(false)}
-                style={styles.modalButton}
-              />
-              <Button
-                title="Sair"
-                variant="danger"
+        <View style={styles.gridSheet}>
+          {state.questions.map((question, index) => {
+            const answered = state.answers[index] !== undefined;
+            const isCurrent = index === state.currentIndex;
+            return (
+              <Pressable
+                key={question.id}
                 onPress={() => {
-                  setExitModalVisible(false);
-                  resetExam();
-                  if (Platform.OS === 'web') {
-                    router.replace('/');
-                  } else {
-                    router.dismissAll();
-                  }
+                  goToQuestion(index);
+                  setNavigatorVisible(false);
                 }}
-                style={styles.modalButton}
-              />
-            </View>
-          </View>
+                style={[
+                  styles.gridCell,
+                  {
+                    borderColor: isCurrent
+                      ? theme.colors.primary
+                      : answered
+                        ? theme.colors.success
+                        : theme.colors.border,
+                    backgroundColor: answered ? theme.colors.successSoft : 'transparent',
+                  },
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel={`Ir para pergunta ${index + 1}${answered ? ', respondida' : ''}`}
+              >
+                <Text
+                  style={[
+                    styles.gridCellText,
+                    { color: answered ? theme.colors.success : theme.colors.textSecondary },
+                  ]}
+                >
+                  {index + 1}
+                </Text>
+              </Pressable>
+            );
+          })}
         </View>
-      </Modal>
+        <View style={{ height: theme.spacing.lg }} />
+      </Sheet>
 
-      {/* Custom Finish Modal */}
-      <Modal
-        visible={finishModalVisible}
-        transparent={true}
-        animationType="fade"
-        onRequestClose={() => setFinishModalVisible(false)}
+      <Sheet
+        visible={exitVisible}
+        onClose={() => setExitVisible(false)}
+        title="Sair da sessão?"
+        footer={
+          <>
+            <Button title="Sair sem guardar" onPress={handleExit} variant="danger" fullWidth />
+            <Button
+              title="Continuar"
+              onPress={() => setExitVisible(false)}
+              variant="ghost"
+              fullWidth
+            />
+          </>
+        }
       >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <View style={styles.modalHeader}>
-              <Ionicons name="flag-outline" size={28} color={colors.ocean} />
-              <Text style={styles.modalTitle}>Terminar Exame?</Text>
-            </View>
-            <Text style={styles.modalMessage}>
-              {`Respondeste a ${answeredCount} de ${state.questions.length} perguntas. Tens a certeza que queres terminar?`}
-            </Text>
-            <View style={styles.modalButtons}>
-              <Button
-                title="Cancelar"
-                variant="ghost"
-                onPress={() => setFinishModalVisible(false)}
-                style={styles.modalButton}
-              />
-              <Button
-                title="Terminar"
-                variant="primary"
-                onPress={async () => {
-                  setFinishModalVisible(false);
-                  await finishExam();
-                  router.replace('/exam/results');
-                }}
-                style={styles.modalButton}
-              />
-            </View>
-          </View>
-        </View>
-      </Modal>
-    </View>
+        <Text style={styles.sheetBody}>
+          O progresso desta sessão perde-se e não entra no teu histórico.
+        </Text>
+        <View style={{ height: theme.spacing.lg }} />
+      </Sheet>
+
+      <Sheet
+        visible={finishVisible}
+        onClose={() => setFinishVisible(false)}
+        title="Terminar com perguntas em branco?"
+        footer={
+          <>
+            <Button
+              title="Terminar e ver resultado"
+              onPress={() => {
+                setFinishVisible(false);
+                finishExam();
+                router.replace('/exam/results');
+              }}
+              fullWidth
+            />
+            <Button
+              title="Voltar às perguntas"
+              onPress={() => setFinishVisible(false)}
+              variant="ghost"
+              fullWidth
+            />
+          </>
+        }
+      >
+        <Text style={styles.sheetBody}>
+          Ainda tens {state.questions.length - answeredCount} por responder. As que ficarem em
+          branco contam como erradas.
+        </Text>
+        <View style={{ height: theme.spacing.lg }} />
+      </Sheet>
+
+      <ReportQuestionSheet
+        visible={reportVisible}
+        onClose={() => setReportVisible(false)}
+        question={currentQuestion}
+      />
+    </>
   );
 }
-
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: colors.navy,
-  },
-  errorContainer: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.md,
-  },
-  errorText: {
-    color: colors.sand,
-    fontFamily: fontFamily.headingSemibold,
-    fontSize: fontSize.xl,
-  },
-  scrollContent: {
-    paddingHorizontal: spacing.md,
-    paddingBottom: 120,
-    gap: spacing.md,
-  },
-  optionsContainer: {
-    marginTop: spacing.sm,
-  },
-  footer: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    paddingHorizontal: spacing.md,
-    paddingTop: spacing.md,
-    backgroundColor: colors.navy,
-    borderTopWidth: 1,
-    borderTopColor: colors.whiteAlpha10,
-  },
-  studyNav: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  navIndicator: {
-    color: colors.whiteAlpha60,
-    fontFamily: fontFamily.medium,
-    fontSize: fontSize.sm,
-  },
-  examNav: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  examNavLeft: {
-    flex: 1,
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(5, 11, 20, 0.85)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: spacing.lg,
-  },
-  modalContent: {
-    width: '100%',
-    maxWidth: 400,
-    backgroundColor: colors.deepSea,
-    borderRadius: borderRadius.lg,
-    padding: spacing.lg,
-    borderWidth: 1,
-    borderColor: colors.whiteAlpha10,
-    gap: spacing.md,
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  modalTitle: {
-    color: colors.white,
-    fontFamily: fontFamily.headingBold,
-    fontSize: fontSize.xl,
-  },
-  modalMessage: {
-    color: colors.whiteAlpha60,
-    fontFamily: fontFamily.regular,
-    fontSize: fontSize.md,
-    lineHeight: fontSize.md * 1.4,
-  },
-  modalButtons: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    gap: spacing.sm,
-    marginTop: spacing.xs,
-  },
-  modalButton: {
-    minWidth: 100,
-  },
-});

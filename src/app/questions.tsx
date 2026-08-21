@@ -1,593 +1,525 @@
-/* eslint-disable react-hooks/immutability */
-import React, { useState, useMemo, useCallback } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  FlatList,
-  TextInput,
-  Pressable,
-  ScrollView,
-} from 'react-native';
-import { useRouter } from 'expo-router';
+import React, { useCallback, useMemo, useState } from 'react';
+import { FlatList, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { MotiView } from 'moti';
-import questionsData from '@/data/questions.json';
-import { Question } from '@/utils/examEngine';
-import { SUBJECTS, SUBJECT_KEYS, SubjectKey, getSubjectInfo } from '@/data/subjects';
-import Badge from '@/components/ui/Badge';
+
 import Card from '@/components/ui/Card';
-import { colors, spacing, fontSize, fontFamily, borderRadius } from '@/utils/theme';
+import Badge from '@/components/ui/Badge';
+import EmptyState from '@/components/ui/EmptyState';
+import SegmentedControl from '@/components/ui/SegmentedControl';
+import ReportQuestionSheet from '@/components/report/ReportQuestionSheet';
+import { SUBJECTS, SUBJECT_KEYS, SubjectKey, getSubjectInfo } from '@/data/subjects';
+import { ALL_QUESTIONS } from '@/contexts/ExamContext';
+import { getBookmarks, getMastery, toggleBookmark, type MasteryRecord } from '@/utils/storage';
+import type { Question } from '@/utils/examEngine';
+import { useAppTheme, type Theme } from '@/theme';
+import { useResponsive } from '@/hooks/use-responsive';
 
-const allQuestions = questionsData.questions as unknown as Question[];
+type DifficultyFilter = 'all' | 'easy' | 'medium' | 'hard';
+type ScopeFilter = 'all' | 'bookmarked' | 'wrong';
 
-const DIFFICULTY_LABELS: Record<string, { label: string; color: string }> = {
-  easy: { label: 'Fácil', color: colors.teal },
-  medium: { label: 'Média', color: colors.gold },
-  hard: { label: 'Difícil', color: colors.coral },
+const DIFFICULTY_LABELS: Record<string, string> = {
+  easy: 'Fácil',
+  medium: 'Média',
+  hard: 'Difícil',
 };
 
-function QuestionItem({ question, number }: { question: Question; number: number }) {
-  const subjectInfo = getSubjectInfo(question.subject);
-  const diffInfo = DIFFICULTY_LABELS[question.difficulty] || DIFFICULTY_LABELS.medium;
+function difficultyTone(theme: Theme, difficulty: string) {
+  if (difficulty === 'easy') return theme.colors.success;
+  if (difficulty === 'hard') return theme.colors.danger;
+  return theme.colors.accent;
+}
+
+/** Strips accents so "navegacao" also matches "navegação". */
+function normalise(value: string): string {
+  return value
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '');
+}
+
+interface QuestionItemProps {
+  question: Question;
+  number: number;
+  bookmarked: boolean;
+  mastery?: MasteryRecord;
+  onToggleBookmark: () => void;
+  onReport: () => void;
+}
+
+function QuestionItem({
+  question,
+  number,
+  bookmarked,
+  mastery,
+  onToggleBookmark,
+  onReport,
+}: QuestionItemProps) {
+  const theme = useAppTheme();
+  const [expanded, setExpanded] = useState(false);
+  const subject = getSubjectInfo(question.subject);
+  const tint = theme.subject(question.subject);
+
+  const styles = useMemo(
+    () =>
+      StyleSheet.create({
+        card: { gap: theme.spacing.md },
+        header: {
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: theme.spacing.sm,
+          flexWrap: 'wrap',
+        },
+        number: {
+          ...theme.type.caption,
+          color: theme.colors.textMuted,
+          fontVariant: ['tabular-nums'],
+        },
+        spacer: { flex: 1 },
+        iconButton: { padding: 6, borderRadius: theme.radius.full },
+        question: { ...theme.type.body, fontFamily: theme.fontFamily.medium, color: theme.colors.text },
+        options: { gap: theme.spacing.sm },
+        option: {
+          flexDirection: 'row',
+          alignItems: 'flex-start',
+          gap: theme.spacing.sm,
+          padding: theme.spacing.sm,
+          borderRadius: theme.radius.sm,
+          borderWidth: 1,
+        },
+        letter: {
+          width: 24,
+          height: 24,
+          borderRadius: 8,
+          alignItems: 'center',
+          justifyContent: 'center',
+        },
+        letterText: { fontFamily: theme.fontFamily.bold, fontSize: theme.fontSize.xs },
+        optionText: { ...theme.type.bodySm, flex: 1 },
+        explanation: {
+          padding: theme.spacing.md,
+          borderRadius: theme.radius.md,
+          backgroundColor: theme.colors.bgSunken,
+          gap: 4,
+        },
+        explanationLabel: { ...theme.type.overline, color: theme.colors.textMuted },
+        explanationText: { ...theme.type.bodySm, color: theme.colors.textSecondary },
+        footer: {
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: theme.spacing.sm,
+        },
+        footMeta: { ...theme.type.caption, color: theme.colors.textMuted },
+        reportLink: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingVertical: 6 },
+      }),
+    [theme],
+  );
+
+  const accuracy = mastery && mastery.seen > 0 ? Math.round((mastery.correct / mastery.seen) * 100) : null;
 
   return (
-    <Card style={styles.questionCard}>
-      {/* Header */}
-      <View style={styles.cardHeader}>
-        <View style={styles.cardHeaderLeft}>
-          <Text style={styles.questionNumber}>#{number}</Text>
-          <Badge
-            label={subjectInfo.name}
-            icon={subjectInfo.icon}
-            color={subjectInfo.color}
-            size="sm"
-          />
-        </View>
-        <View style={[styles.diffBadge, { backgroundColor: `${diffInfo.color}20` }]}>
-          <Text style={[styles.diffText, { color: diffInfo.color }]}>
-            {diffInfo.label}
-          </Text>
-        </View>
+    <Card style={styles.card} accent={tint}>
+      <View style={styles.header}>
+        <Text style={styles.number}>#{number}</Text>
+        <Badge label={subject.name} icon={subject.icon} color={tint} size="sm" />
+        <Badge
+          label={DIFFICULTY_LABELS[question.difficulty] ?? question.difficulty}
+          color={difficultyTone(theme, question.difficulty)}
+          size="sm"
+        />
+        <View style={styles.spacer} />
+        <Ionicons
+          name={bookmarked ? 'bookmark' : 'bookmark-outline'}
+          size={20}
+          color={bookmarked ? theme.colors.accent : theme.colors.textMuted}
+          onPress={onToggleBookmark}
+          suppressHighlighting
+          style={styles.iconButton}
+          accessibilityRole="button"
+          accessibilityLabel={bookmarked ? 'Remover dos guardados' : 'Guardar pergunta'}
+        />
       </View>
 
-      {/* Question Text */}
-      <Text style={styles.questionText}>{question.question}</Text>
+      <Text style={styles.question}>{question.question}</Text>
 
-      {/* Options List */}
-      <View style={styles.optionsList}>
-        {question.options.map((option, idx) => {
-          const isCorrect = idx === question.correctAnswer;
+      <View style={styles.options}>
+        {question.options.map((option, index) => {
+          const isCorrect = index === question.correctAnswer;
           return (
             <View
-              key={idx}
+              key={index}
               style={[
-                styles.optionRow,
-                isCorrect ? styles.optionRowCorrect : styles.optionRowNormal,
+                styles.option,
+                {
+                  borderColor: isCorrect ? theme.colors.success : theme.colors.border,
+                  backgroundColor: isCorrect ? theme.colors.successSoft : 'transparent',
+                },
               ]}
             >
               <View
                 style={[
-                  styles.optionLetterBadge,
-                  isCorrect ? styles.optionLetterCorrect : styles.optionLetterNormal,
+                  styles.letter,
+                  { backgroundColor: isCorrect ? theme.colors.success : theme.colors.bgSunken },
                 ]}
               >
                 {isCorrect ? (
-                  <Ionicons name="checkmark" size={14} color={colors.white} />
+                  <Ionicons name="checkmark" size={13} color="#FFFFFF" />
                 ) : (
-                  <Text style={styles.optionLetterText}>
-                    {String.fromCharCode(65 + idx)}
+                  <Text style={[styles.letterText, { color: theme.colors.textMuted }]}>
+                    {String.fromCharCode(65 + index)}
                   </Text>
                 )}
               </View>
-
               <Text
                 style={[
                   styles.optionText,
-                  isCorrect && styles.optionTextCorrect,
+                  { color: isCorrect ? theme.colors.text : theme.colors.textSecondary },
                 ]}
               >
                 {option}
               </Text>
-
-              {isCorrect && (
-                <View style={styles.correctBadgeTag}>
-                  <Text style={styles.correctBadgeTagText}>Correta</Text>
-                </View>
-              )}
             </View>
           );
         })}
       </View>
 
-      {/* Explanation Box */}
-      {question.explanation && question.explanation.trim() !== '' && (
-        <View style={styles.explanationBox}>
-          <View style={styles.explanationHeader}>
-            <Ionicons name="bulb" size={18} color={colors.gold} />
-            <Text style={styles.explanationTitle}>Explicação</Text>
-          </View>
+      {expanded ? (
+        <View style={styles.explanation}>
+          <Text style={styles.explanationLabel}>Explicação</Text>
           <Text style={styles.explanationText}>{question.explanation}</Text>
         </View>
-      )}
+      ) : null}
+
+      <View style={styles.footer}>
+        <Pressable onPress={() => setExpanded((value) => !value)} style={styles.reportLink}>
+          <Ionicons
+            name={expanded ? 'chevron-up' : 'chevron-down'}
+            size={14}
+            color={theme.colors.primary}
+          />
+          <Text style={[styles.footMeta, { color: theme.colors.primary }]}>
+            {expanded ? 'Esconder explicação' : 'Ver explicação'}
+          </Text>
+        </Pressable>
+
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: theme.spacing.md }}>
+          {accuracy !== null ? (
+            <Text style={styles.footMeta}>
+              {accuracy}% em {mastery!.seen}
+            </Text>
+          ) : null}
+          <Pressable
+            onPress={onReport}
+            style={styles.reportLink}
+            accessibilityRole="button"
+            accessibilityLabel="Reportar esta pergunta"
+            hitSlop={6}
+          >
+            <Ionicons name="flag-outline" size={13} color={theme.colors.textMuted} />
+            <Text style={styles.footMeta}>Reportar</Text>
+          </Pressable>
+        </View>
+      </View>
     </Card>
   );
 }
 
-export default function QuestionsBankScreen() {
+export default function QuestionsScreen() {
   const router = useRouter();
+  const theme = useAppTheme();
   const insets = useSafeAreaInsets();
+  const { gutter, wideWidth, isMedium } = useResponsive();
 
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedSubject, setSelectedSubject] = useState<SubjectKey | 'all'>('all');
-  const [selectedDifficulty, setSelectedDifficulty] = useState<string>('all');
+  const [search, setSearch] = useState('');
+  const [subject, setSubject] = useState<SubjectKey | 'all'>('all');
+  const [difficulty, setDifficulty] = useState<DifficultyFilter>('all');
+  const [scope, setScope] = useState<ScopeFilter>('all');
+  const [bookmarks, setBookmarks] = useState<string[]>([]);
+  const [mastery, setMastery] = useState<Record<string, MasteryRecord>>({});
+  const [reportTarget, setReportTarget] = useState<Question | null>(null);
 
-  // Count questions per subject
-  const subjectCounts = useMemo(() => {
-    const counts: Record<string, number> = { all: allQuestions.length };
-    SUBJECT_KEYS.forEach(k => (counts[k] = 0));
-    allQuestions.forEach(q => {
-      if (counts[q.subject] !== undefined) {
-        counts[q.subject]++;
+  useFocusEffect(
+    useCallback(() => {
+      Promise.all([getBookmarks(), getMastery()]).then(([b, m]) => {
+        setBookmarks(b);
+        setMastery(m);
+      });
+    }, []),
+  );
+
+  const wrongIds = useMemo(
+    () =>
+      new Set(
+        Object.values(mastery)
+          .filter((record) => !record.lastCorrect)
+          .map((record) => record.questionId),
+      ),
+    [mastery],
+  );
+
+  const filtered = useMemo(() => {
+    const query = normalise(search.trim());
+    return ALL_QUESTIONS.filter((question) => {
+      if (subject !== 'all' && question.subject !== subject) return false;
+      if (difficulty !== 'all' && question.difficulty !== difficulty) return false;
+      if (scope === 'bookmarked' && !bookmarks.includes(question.id)) return false;
+      if (scope === 'wrong' && !wrongIds.has(question.id)) return false;
+      if (query.length > 0) {
+        const haystack = normalise(
+          `${question.question} ${question.options.join(' ')} ${question.explanation}`,
+        );
+        if (!haystack.includes(query)) return false;
       }
+      return true;
+    });
+  }, [search, subject, difficulty, scope, bookmarks, wrongIds]);
+
+  const subjectCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    ALL_QUESTIONS.forEach((question) => {
+      counts[question.subject] = (counts[question.subject] ?? 0) + 1;
     });
     return counts;
   }, []);
 
-  // Filtered Questions
-  const filteredQuestions = useMemo(() => {
-    return allQuestions.filter(q => {
-      // Filter by subject
-      if (selectedSubject !== 'all' && q.subject !== selectedSubject) {
-        return false;
-      }
-      // Filter by difficulty
-      if (selectedDifficulty !== 'all' && q.difficulty !== selectedDifficulty) {
-        return false;
-      }
-      // Filter by search query
-      if (searchQuery.trim() !== '') {
-        const query = searchQuery.toLowerCase().trim();
-        const matchQuestion = q.question.toLowerCase().includes(query);
-        const matchId = q.id.toLowerCase().includes(query);
-        const matchExplanation = q.explanation ? q.explanation.toLowerCase().includes(query) : false;
-        const matchOption = q.options.some(opt => opt.toLowerCase().includes(query));
-        if (!matchQuestion && !matchId && !matchExplanation && !matchOption) {
-          return false;
-        }
-      }
-      return true;
-    });
-  }, [searchQuery, selectedSubject, selectedDifficulty]);
-
-  const renderItem = useCallback(
-    ({ item, index }: { item: Question; index: number }) => (
-      <QuestionItem question={item} number={index + 1} />
-    ),
-    []
+  const styles = useMemo(
+    () =>
+      StyleSheet.create({
+        root: { flex: 1, backgroundColor: theme.colors.bg, paddingTop: insets.top },
+        headerWrap: {
+          backgroundColor: theme.colors.bgElevated,
+          borderBottomWidth: StyleSheet.hairlineWidth,
+          borderBottomColor: theme.colors.border,
+          paddingBottom: theme.spacing.md,
+        },
+        headerInner: {
+          width: '100%',
+          maxWidth: wideWidth,
+          alignSelf: 'center',
+          paddingHorizontal: gutter,
+          gap: theme.spacing.md,
+        },
+        titleRow: {
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: theme.spacing.md,
+          paddingTop: theme.spacing.md,
+        },
+        back: {
+          width: 40,
+          height: 40,
+          borderRadius: 20,
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundColor: theme.colors.bgSunken,
+        },
+        title: { ...theme.type.h2, color: theme.colors.text, flex: 1 },
+        count: { ...theme.type.caption, color: theme.colors.textMuted },
+        searchRow: {
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: theme.spacing.sm,
+          paddingHorizontal: theme.spacing.md,
+          borderRadius: theme.radius.md,
+          backgroundColor: theme.colors.bgSunken,
+          borderWidth: 1.5,
+          borderColor: theme.colors.border,
+          minHeight: 48,
+        },
+        searchInput: {
+          flex: 1,
+          color: theme.colors.text,
+          fontFamily: theme.fontFamily.regular,
+          fontSize: theme.fontSize.md,
+          paddingVertical: 12,
+          ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as object) : null),
+        },
+        chipRow: { flexDirection: 'row', gap: theme.spacing.sm, flexWrap: 'wrap' },
+        chip: {
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 6,
+          paddingHorizontal: theme.spacing.md,
+          paddingVertical: 8,
+          borderRadius: theme.radius.full,
+          borderWidth: 1.5,
+          borderColor: theme.colors.border,
+          minHeight: 38,
+        },
+        chipText: { ...theme.type.caption },
+        listContent: {
+          paddingHorizontal: gutter,
+          paddingTop: theme.spacing.md,
+          paddingBottom: insets.bottom + theme.spacing.xxl,
+          gap: theme.spacing.md,
+          width: '100%',
+          maxWidth: wideWidth,
+          alignSelf: 'center',
+        },
+      }),
+    [theme, insets.top, insets.bottom, gutter, wideWidth],
   );
 
-  const keyExtractor = useCallback((item: Question) => item.id, []);
-
   return (
-    <View style={[styles.container, { paddingTop: insets.top }]}>
-      {/* Top Header */}
-      <View style={styles.header}>
-        <Pressable onPress={() => router.back()} style={styles.backButton}>
-          <Ionicons name="arrow-back" size={24} color={colors.white} />
-        </Pressable>
-        <View style={styles.headerTextContainer}>
-          <Text style={styles.title}>Banco de Questões</Text>
-          <Text style={styles.subtitle}>
-            {filteredQuestions.length} de {allQuestions.length} perguntas
-          </Text>
-        </View>
-      </View>
-
-      {/* Search Input */}
-      <View style={styles.searchContainer}>
-        <View style={styles.searchBar}>
-          <Ionicons name="search" size={20} color={colors.stormLight} />
-          <TextInput
-            style={styles.searchInput}
-            placeholder="Pesquisar pergunta, tema ou palavra-chave..."
-            placeholderTextColor={colors.stormLight}
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-            clearButtonMode="while-editing"
-          />
-          {searchQuery !== '' && (
-            <Pressable onPress={() => setSearchQuery('')}>
-              <Ionicons name="close-circle" size={18} color={colors.stormLight} />
-            </Pressable>
-          )}
-        </View>
-      </View>
-
-      {/* Subject Filter Bar */}
-      <View style={styles.filterBarContainer}>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.filterScroll}
-        >
-          <Pressable
-            onPress={() => setSelectedSubject('all')}
-            style={[
-              styles.filterChip,
-              selectedSubject === 'all' && styles.filterChipActive,
-            ]}
-          >
-            <Text
-              style={[
-                styles.filterChipText,
-                selectedSubject === 'all' && styles.filterChipTextActive,
-              ]}
-            >
-              Todas ({subjectCounts.all})
-            </Text>
-          </Pressable>
-
-          {SUBJECT_KEYS.map(key => {
-            const subject = SUBJECTS[key];
-            const isSelected = selectedSubject === key;
-            const count = subjectCounts[key] || 0;
-            return (
-              <Pressable
-                key={key}
-                onPress={() => setSelectedSubject(key)}
-                style={[
-                  styles.filterChip,
-                  isSelected && {
-                    backgroundColor: `${subject.color}25`,
-                    borderColor: subject.color,
-                  },
-                ]}
-              >
-                <Ionicons
-                  name={subject.icon as any}
-                  size={16}
-                  color={isSelected ? subject.color : colors.stormLight}
-                />
-                <Text
-                  style={[
-                    styles.filterChipText,
-                    isSelected && { color: subject.color },
-                  ]}
-                >
-                  {subject.name} ({count})
-                </Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
-      </View>
-
-      {/* Difficulty Filter Bar */}
-      <View style={styles.diffBarContainer}>
-        <Pressable
-          onPress={() => setSelectedDifficulty('all')}
-          style={[
-            styles.diffChip,
-            selectedDifficulty === 'all' && styles.diffChipActive,
-          ]}
-        >
-          <Text
-            style={[
-              styles.diffChipText,
-              selectedDifficulty === 'all' && styles.diffChipTextActive,
-            ]}
-          >
-            Todas Dificuldades
-          </Text>
-        </Pressable>
-        {Object.entries(DIFFICULTY_LABELS).map(([key, info]) => {
-          const isSelected = selectedDifficulty === key;
-          return (
+    <View style={styles.root}>
+      <View style={styles.headerWrap}>
+        <View style={styles.headerInner}>
+          <View style={styles.titleRow}>
             <Pressable
-              key={key}
-              onPress={() => setSelectedDifficulty(key)}
+              onPress={() => router.back()}
+              style={styles.back}
+              accessibilityRole="button"
+              accessibilityLabel="Voltar"
+            >
+              <Ionicons name="arrow-back" size={20} color={theme.colors.text} />
+            </Pressable>
+            <Text style={styles.title}>Banco de questões</Text>
+            <Text style={styles.count}>
+              {filtered.length}/{ALL_QUESTIONS.length}
+            </Text>
+          </View>
+
+          <View style={styles.searchRow}>
+            <Ionicons name="search" size={18} color={theme.colors.textMuted} />
+            <TextInput
+              value={search}
+              onChangeText={setSearch}
+              placeholder="Pesquisar perguntas, respostas ou explicações…"
+              placeholderTextColor={theme.colors.textMuted}
+              style={styles.searchInput}
+              autoCorrect={false}
+              returnKeyType="search"
+              accessibilityLabel="Pesquisar no banco de questões"
+            />
+            {search.length > 0 ? (
+              <Ionicons
+                name="close-circle"
+                size={18}
+                color={theme.colors.textMuted}
+                onPress={() => setSearch('')}
+                suppressHighlighting
+              />
+            ) : null}
+          </View>
+
+          <SegmentedControl
+            options={[
+              { value: 'all' as const, label: 'Todas' },
+              { value: 'bookmarked' as const, label: 'Guardadas', count: bookmarks.length },
+              { value: 'wrong' as const, label: 'Falhadas', count: wrongIds.size },
+            ]}
+            value={scope}
+            onChange={setScope}
+          />
+
+          <View style={styles.chipRow}>
+            <Pressable
+              onPress={() => setSubject('all')}
               style={[
-                styles.diffChip,
-                isSelected && {
-                  backgroundColor: `${info.color}25`,
-                  borderColor: info.color,
+                styles.chip,
+                {
+                  borderColor: subject === 'all' ? theme.colors.primary : theme.colors.border,
+                  backgroundColor: subject === 'all' ? theme.colors.primarySoft : 'transparent',
                 },
               ]}
             >
               <Text
                 style={[
-                  styles.diffChipText,
-                  isSelected && { color: info.color },
+                  styles.chipText,
+                  { color: subject === 'all' ? theme.colors.primary : theme.colors.textMuted },
                 ]}
               >
-                {info.label}
+                Todas as matérias
               </Text>
             </Pressable>
-          );
-        })}
+
+            {SUBJECT_KEYS.map((key) => {
+              const active = subject === key;
+              const tint = theme.subject(key);
+              return (
+                <Pressable
+                  key={key}
+                  onPress={() => setSubject(active ? 'all' : key)}
+                  style={[
+                    styles.chip,
+                    {
+                      borderColor: active ? tint : theme.colors.border,
+                      backgroundColor: active
+                        ? theme.alpha(tint, theme.isDark ? 0.16 : 0.1)
+                        : 'transparent',
+                    },
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                >
+                  <Ionicons name={SUBJECTS[key].icon as never} size={13} color={tint} />
+                  <Text
+                    style={[styles.chipText, { color: active ? tint : theme.colors.textMuted }]}
+                  >
+                    {SUBJECTS[key].name} {subjectCounts[key] ?? 0}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+
+          {isMedium ? (
+            <SegmentedControl
+              options={[
+                { value: 'all' as const, label: 'Qualquer dificuldade' },
+                { value: 'easy' as const, label: 'Fácil' },
+                { value: 'medium' as const, label: 'Média' },
+                { value: 'hard' as const, label: 'Difícil' },
+              ]}
+              value={difficulty}
+              onChange={setDifficulty}
+            />
+          ) : null}
+        </View>
       </View>
 
-      {/* Questions List */}
       <FlatList
-        data={filteredQuestions}
-        renderItem={renderItem}
-        keyExtractor={keyExtractor}
-        contentContainerStyle={[
-          styles.listContent,
-          { paddingBottom: insets.bottom + spacing.xl },
-        ]}
+        data={filtered}
+        keyExtractor={(item) => item.id}
+        contentContainerStyle={styles.listContent}
         showsVerticalScrollIndicator={false}
-        initialNumToRender={10}
-        maxToRenderPerBatch={10}
-        windowSize={5}
-        removeClippedSubviews={true}
+        keyboardShouldPersistTaps="handled"
+        initialNumToRender={8}
+        windowSize={10}
+        removeClippedSubviews={Platform.OS !== 'web'}
         ListEmptyComponent={
-          <View style={styles.emptyContainer}>
-            <Ionicons name="search-outline" size={48} color={colors.stormLight} />
-            <Text style={styles.emptyTitle}>Nenhuma pergunta encontrada</Text>
-            <Text style={styles.emptySubtitle}>
-              Tenta ajustar o termo de pesquisa ou os filtros de matéria.
-            </Text>
-          </View>
+          <EmptyState
+            icon="search-outline"
+            title="Nada encontrado"
+            description="Nenhuma pergunta corresponde a estes filtros. Tenta outra pesquisa ou limpa os filtros."
+            actionLabel="Limpar filtros"
+            onAction={() => {
+              setSearch('');
+              setSubject('all');
+              setDifficulty('all');
+              setScope('all');
+            }}
+          />
         }
+        renderItem={({ item, index }) => (
+          <QuestionItem
+            question={item}
+            number={index + 1}
+            bookmarked={bookmarks.includes(item.id)}
+            mastery={mastery[item.id]}
+            onToggleBookmark={async () => setBookmarks(await toggleBookmark(item.id))}
+            onReport={() => setReportTarget(item)}
+          />
+        )}
+      />
+
+      <ReportQuestionSheet
+        visible={reportTarget !== null}
+        onClose={() => setReportTarget(null)}
+        question={reportTarget}
       />
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: colors.navy,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
-    gap: spacing.md,
-  },
-  backButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: colors.whiteAlpha10,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  headerTextContainer: {
-    flex: 1,
-  },
-  title: {
-    color: colors.white,
-    fontFamily: fontFamily.headingBold,
-    fontSize: fontSize.xl,
-  },
-  subtitle: {
-    color: colors.whiteAlpha60,
-    fontFamily: fontFamily.regular,
-    fontSize: fontSize.xs,
-  },
-  searchContainer: {
-    paddingHorizontal: spacing.lg,
-    marginBottom: spacing.sm,
-  },
-  searchBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.deepSea,
-    borderRadius: borderRadius.md,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm + 2,
-    borderWidth: 1,
-    borderColor: colors.whiteAlpha10,
-    gap: spacing.sm,
-  },
-  searchInput: {
-    flex: 1,
-    color: colors.white,
-    fontFamily: fontFamily.regular,
-    fontSize: fontSize.md,
-    padding: 0,
-  },
-  filterBarContainer: {
-    marginBottom: spacing.xs,
-  },
-  filterScroll: {
-    paddingHorizontal: spacing.lg,
-    gap: spacing.xs,
-  },
-  filterChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs + 2,
-    borderRadius: borderRadius.full,
-    backgroundColor: colors.whiteAlpha10,
-    borderWidth: 1,
-    borderColor: 'transparent',
-  },
-  filterChipActive: {
-    backgroundColor: `${colors.ocean}25`,
-    borderColor: colors.ocean,
-  },
-  filterChipText: {
-    color: colors.stormLight,
-    fontFamily: fontFamily.medium,
-    fontSize: fontSize.xs,
-  },
-  filterChipTextActive: {
-    color: colors.ocean,
-    fontFamily: fontFamily.semibold,
-  },
-  diffBarContainer: {
-    flexDirection: 'row',
-    paddingHorizontal: spacing.lg,
-    gap: spacing.xs,
-    marginBottom: spacing.md,
-  },
-  diffChip: {
-    paddingHorizontal: spacing.sm + 2,
-    paddingVertical: 3,
-    borderRadius: borderRadius.full,
-    backgroundColor: colors.whiteAlpha10,
-    borderWidth: 1,
-    borderColor: 'transparent',
-  },
-  diffChipActive: {
-    backgroundColor: `${colors.gold}25`,
-    borderColor: colors.gold,
-  },
-  diffChipText: {
-    color: colors.stormLight,
-    fontFamily: fontFamily.regular,
-    fontSize: 11,
-  },
-  diffChipTextActive: {
-    color: colors.gold,
-    fontFamily: fontFamily.medium,
-  },
-  listContent: {
-    paddingHorizontal: spacing.lg,
-    gap: spacing.md,
-  },
-  questionCard: {
-    padding: spacing.lg,
-    gap: spacing.md,
-  },
-  cardHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  cardHeaderLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  questionNumber: {
-    color: colors.whiteAlpha60,
-    fontFamily: fontFamily.headingBold,
-    fontSize: fontSize.md,
-  },
-  diffBadge: {
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 2,
-    borderRadius: borderRadius.full,
-  },
-  diffText: {
-    fontFamily: fontFamily.semibold,
-    fontSize: fontSize.xs,
-  },
-  questionText: {
-    color: colors.white,
-    fontFamily: fontFamily.headingSemibold,
-    fontSize: fontSize.md,
-    lineHeight: fontSize.md * 1.45,
-  },
-  optionsList: {
-    gap: spacing.xs + 2,
-  },
-  optionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: spacing.md,
-    borderRadius: borderRadius.md,
-    borderWidth: 1,
-    gap: spacing.md,
-  },
-  optionRowNormal: {
-    backgroundColor: colors.whiteAlpha10,
-    borderColor: colors.whiteAlpha10,
-  },
-  optionRowCorrect: {
-    backgroundColor: `${colors.teal}15`,
-    borderColor: colors.teal,
-  },
-  optionLetterBadge: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  optionLetterNormal: {
-    backgroundColor: colors.whiteAlpha10,
-  },
-  optionLetterCorrect: {
-    backgroundColor: colors.teal,
-  },
-  optionLetterText: {
-    color: colors.stormLight,
-    fontFamily: fontFamily.bold,
-    fontSize: fontSize.xs,
-  },
-  optionText: {
-    flex: 1,
-    color: colors.stormLight,
-    fontFamily: fontFamily.regular,
-    fontSize: fontSize.sm,
-    lineHeight: fontSize.sm * 1.35,
-  },
-  optionTextCorrect: {
-    color: colors.white,
-    fontFamily: fontFamily.semibold,
-  },
-  correctBadgeTag: {
-    backgroundColor: colors.teal,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 2,
-    borderRadius: borderRadius.full,
-  },
-  correctBadgeTagText: {
-    color: colors.white,
-    fontFamily: fontFamily.bold,
-    fontSize: 10,
-    textTransform: 'uppercase',
-  },
-  explanationBox: {
-    backgroundColor: `${colors.gold}10`,
-    borderRadius: borderRadius.md,
-    padding: spacing.md,
-    borderWidth: 1,
-    borderColor: `${colors.gold}30`,
-    gap: spacing.xs,
-    marginTop: spacing.xs,
-  },
-  explanationHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-  },
-  explanationTitle: {
-    color: colors.gold,
-    fontFamily: fontFamily.headingSemibold,
-    fontSize: fontSize.sm,
-  },
-  explanationText: {
-    color: colors.sand,
-    fontFamily: fontFamily.regular,
-    fontSize: fontSize.sm,
-    lineHeight: fontSize.sm * 1.4,
-  },
-  emptyContainer: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: spacing.xxl,
-    gap: spacing.sm,
-  },
-  emptyTitle: {
-    color: colors.white,
-    fontFamily: fontFamily.headingSemibold,
-    fontSize: fontSize.lg,
-  },
-  emptySubtitle: {
-    color: colors.whiteAlpha60,
-    fontFamily: fontFamily.regular,
-    fontSize: fontSize.sm,
-    textAlign: 'center',
-  },
-});

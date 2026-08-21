@@ -12,9 +12,11 @@ export interface Question {
   type?: string;
 }
 
+export type ExamResultMode = 'real' | 'study' | 'custom' | 'drill';
+
 export interface ExamResult {
   id: string;
-  mode: 'real' | 'study' | 'custom';
+  mode: ExamResultMode;
   date: string;
   totalQuestions: number;
   correctAnswers: number;
@@ -40,14 +42,46 @@ export interface AnswerRecord {
   isCorrect: boolean;
 }
 
+export interface SelectionOptions {
+  /**
+   * Question ids the user has previously struggled with. When
+   * `prioritiseWeak` is on these are drawn first inside each subject, without
+   * changing the subject weighting that makes the exam realistic.
+   */
+  weakQuestionIds?: string[];
+  prioritiseWeak?: boolean;
+  /** Restricts the pool to a fixed set of ids (drill and bookmark modes). */
+  restrictToIds?: string[];
+}
+
+/** Fisher-Yates, in place. */
+function shuffle<T>(items: T[]): T[] {
+  for (let i = items.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [items[i], items[j]] = [items[j], items[i]];
+  }
+  return items;
+}
+
 /**
  * Shuffle and select questions for an exam proportionally weighted by subject
  */
 export function selectQuestions(
   allQuestions: Question[],
   count: number,
-  subjects?: SubjectKey[]
+  subjects?: SubjectKey[],
+  options: SelectionOptions = {}
 ): Question[] {
+  const { weakQuestionIds, prioritiseWeak, restrictToIds } = options;
+
+  // A restricted pool (drill / bookmarks) has no subject quota to honour —
+  // it is simply everything the caller asked for, shuffled.
+  if (restrictToIds && restrictToIds.length > 0) {
+    const allowed = new Set(restrictToIds);
+    const pool = allQuestions.filter(q => allowed.has(q.id));
+    return shuffle(pool).slice(0, count);
+  }
+
   const targetSubjects = (subjects && subjects.length > 0) ? subjects : SUBJECT_KEYS;
 
   // Group available questions by subject
@@ -118,23 +152,28 @@ export function selectQuestions(
   }
 
   // Shuffle questions in each subject's pool and pick allocated count
+  const weakSet = prioritiseWeak && weakQuestionIds?.length
+    ? new Set(weakQuestionIds)
+    : null;
+
   const selectedQuestions: Question[] = [];
   targetSubjects.forEach(s => {
-    const pool = [...poolBySubject[s]];
-    for (let i = pool.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [pool[i], pool[j]] = [pool[j], pool[i]];
+    let pool = shuffle([...poolBySubject[s]]);
+
+    // Stable partition after shuffling: weak questions keep a random order
+    // among themselves but are drawn before never-missed ones.
+    if (weakSet) {
+      pool = [
+        ...pool.filter(q => weakSet.has(q.id)),
+        ...pool.filter(q => !weakSet.has(q.id)),
+      ];
     }
+
     selectedQuestions.push(...pool.slice(0, allocatedCounts[s]));
   });
 
   // Final Fisher-Yates shuffle to mix subjects naturally
-  for (let i = selectedQuestions.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [selectedQuestions[i], selectedQuestions[j]] = [selectedQuestions[j], selectedQuestions[i]];
-  }
-
-  return selectedQuestions;
+  return shuffle(selectedQuestions);
 }
 
 /**
@@ -143,7 +182,7 @@ export function selectQuestions(
 export function calculateResults(
   questions: Question[],
   answers: Record<number, number>,
-  mode: 'real' | 'study' | 'custom',
+  mode: ExamResultMode,
   timeSpent: number,
   subjectMinPass: Record<SubjectKey, number>
 ): ExamResult {

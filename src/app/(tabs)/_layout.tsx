@@ -1,25 +1,32 @@
 import { Tabs } from 'expo-router';
+import { Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { colors, fontFamily, fontSize } from '@/utils/theme';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { useAppTheme } from '@/theme';
 
 export default function TabLayout() {
+  const theme = useAppTheme();
+  const insets = useSafeAreaInsets();
+
   return (
     <Tabs
       screenOptions={{
         headerShown: false,
         tabBarStyle: {
-          backgroundColor: colors.navy,
-          borderTopColor: colors.whiteAlpha10,
+          backgroundColor: theme.colors.bgElevated,
+          borderTopColor: theme.colors.border,
           borderTopWidth: 1,
-          height: 65,
-          paddingBottom: 8,
+          // Web has no home indicator, so the extra inset would just be a gap.
+          height: theme.layout.tabBarHeight + (Platform.OS === 'web' ? 0 : insets.bottom),
+          paddingBottom: Platform.OS === 'web' ? 8 : insets.bottom || 8,
           paddingTop: 8,
         },
-        tabBarActiveTintColor: colors.gold,
-        tabBarInactiveTintColor: colors.stormLight,
+        tabBarActiveTintColor: theme.colors.primary,
+        tabBarInactiveTintColor: theme.colors.textMuted,
         tabBarLabelStyle: {
-          fontFamily: fontFamily.medium,
-          fontSize: fontSize.xs,
+          fontFamily: theme.fontFamily.medium,
+          fontSize: theme.fontSize.xs,
         },
       }}
     >
@@ -27,8 +34,8 @@ export default function TabLayout() {
         name="index"
         options={{
           title: 'Início',
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="home" size={size} color={color} />
+          tabBarIcon: ({ color, size, focused }) => (
+            <Ionicons name={focused ? 'compass' : 'compass-outline'} size={size} color={color} />
           ),
         }}
       />
@@ -36,26 +43,26 @@ export default function TabLayout() {
         name="study"
         options={{
           title: 'Estudo',
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="book" size={size} color={color} />
+          tabBarIcon: ({ color, size, focused }) => (
+            <Ionicons name={focused ? 'book' : 'book-outline'} size={size} color={color} />
           ),
         }}
       />
       <Tabs.Screen
-        name="history"
+        name="progress"
         options={{
-          title: 'Histórico',
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="bar-chart" size={size} color={color} />
+          title: 'Progresso',
+          tabBarIcon: ({ color, size, focused }) => (
+            <Ionicons name={focused ? 'stats-chart' : 'stats-chart-outline'} size={size} color={color} />
           ),
         }}
       />
       <Tabs.Screen
-        name="settings"
+        name="account"
         options={{
-          title: 'Definições',
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="compass" size={size} color={color} />
+          title: 'Conta',
+          tabBarIcon: ({ color, size, focused }) => (
+            <Ionicons name={focused ? 'person-circle' : 'person-circle-outline'} size={size} color={color} />
           ),
         }}
       />

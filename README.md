@@ -8,57 +8,84 @@ Built with **Expo (SDK 56)**, **React Native Web**, and **TypeScript**, the app 
 
 ## 📱 Application Features
 
-* **Exam Simulation:** Simulates the official exam structure (40 random questions covering all official syllabus areas, timed, with instant grading and pass/fail thresholds).
-* **Topic-Based Study:** Practice specifically in targeted categories such as Navigation, RIEAM (Collision Regs), Meteorology, Safety, Tides, Communications, and Legislation.
-* **Detailed Statistics & History:** Track progress over time with stored exam history, success rates, average times, and granular topic breakdown.
-* **Premium UX/UI:** Sleek dark-mode interface utilizing smooth animations (via `moti` and `react-native-reanimated`), custom gradients, progress visuals, and responsive layouts.
-* **Offline-Ready:** Persists historical attempts and settings locally using `AsyncStorage`.
+* **Exam Simulation:** Simulates the official exam structure (40 questions weighted across the official syllabus areas, timed, with instant grading and the real pass rule — 60% overall *and* every subject above its own minimum).
+* **Study & Drill Modes:** Practise by topic with immediate explanations, or run a **"repetir erradas"** drill built from the questions you have actually been getting wrong.
+* **Question Bank:** Search all 294 questions by text, subject, difficulty, bookmarks, or "previously failed", each with the correct answer and the underlying regulation.
+* **Report a Question:** Flag a wrong answer, bad explanation, ambiguity, typo or outdated rule from the study feedback, the results review, or the bank. Reports queue on-device and flush to the backend when available.
+* **Progress & Evolution:** Score trend over time, per-subject mastery against each subject's minimum, a 4-week study streak, a readiness estimate, and full attempt history.
+* **Accounts (optional):** Sign in with **Google** or **Microsoft** to sync results, bookmarks and mastery across devices. Local history is adopted into the account on first sign-in.
+* **Light & Dark themes:** System-aware with a manual override, plus responsive layouts for phone, tablet and desktop browsers (multi-column grids, hover states, keyboard shortcuts during an exam).
+* **Offline-first:** Everything works with no network and no account; the cloud is purely additive.
 
 ---
 
+## ☁️ Optional: Cloud Sync & Sign-In Setup
+
+The app is **fully functional without any of this** — skip it and everything stays on the device.
+
+1. Create a free project at [supabase.com](https://supabase.com).
+2. Run [`supabase/schema.sql`](supabase/schema.sql) in the SQL editor. It creates the tables and the
+   row-level security policies that scope every row to its owner.
+3. **Authentication → Providers:** enable **Google** and **Azure** (Microsoft), supplying each
+   provider's client ID and secret.
+4. **Authentication → URL Configuration:** add the redirect URLs —
+   `https://<your-domain>/nauta` for web and `nautaexam://auth/callback` for native.
+5. Copy `.env.example` to `.env.local` and fill in:
+
+   ```bash
+   EXPO_PUBLIC_SUPABASE_URL=https://<project>.supabase.co
+   EXPO_PUBLIC_SUPABASE_ANON_KEY=<anon key>
+   ```
+
+Both variables are `EXPO_PUBLIC_` and ship in the client bundle — that is by design. The anon key is
+meant to be public, and access is enforced by the RLS policies, not by hiding the key.
+
+Question reports land in the `question_reports` table with a `review_status` column
+(`open` / `accepted` / `rejected` / `fixed`) for triage from the Supabase dashboard.
+
+---
 ## 🏗️ Architecture & Directory Structure
 
 The application follows a clean modular React Native architecture leveraging Expo's file-based router:
 
 ```text
-nauta-exam-local-skipper/
-├── .dockerignore          # Docker ignore file
-├── Dockerfile             # Multi-stage production web builder
-├── docker-compose.yml     # Dev and Prod docker configurations
-├── app.json               # Expo configuration (meta, splash, orientation, colors)
-├── package.json           # Native and web dependencies + npm scripts
-├── tsconfig.json          # TypeScript configurations
+src/
+├── app/                  # Expo Router (file-based navigation)
+│   ├── _layout.tsx       # ThemeProvider → AuthProvider → ExamProvider
+│   ├── (tabs)/           # Início, Estudo, Progresso, Conta
+│   ├── exam/             # setup, [mode] runner, results
+│   ├── questions.tsx     # Question bank browser
+│   └── history.tsx       # Full attempt history
 │
-└── src/
-    ├── app/               # Expo Router (file-based navigation)
-    │   ├── _layout.tsx    # Root navigator configuration
-    │   ├── (tabs)/        # Tab-bar screens (Dashboard, Study, History, Settings)
-    │   └── exam/          # Exam process routes (Setup, Engine, Results)
-    │
-    ├── components/        # Reusable UI & Layout Components
-    │   ├── exam/          # Exam-specific views (QuestionCard, AnswerOption, ResultsChart)
-    │   ├── ui/            # Generic primitives (Button, Card, Badge, ProgressBar, Timer)
-    │   └── theme/         # Themed wrappers and inputs
-    │
-    ├── contexts/          # React Contexts
-    │   └── ExamContext.tsx # Centralized state provider for the quiz engine
-    │
-    ├── data/              # Static Datasets
-    │   ├── questions.json # Database of Portuguese skipper exam questions
-    │   └── subjects.ts    # Syllabus topic metadata, colors, and descriptions
-    │
-    ├── hooks/             # Custom React hooks
-    │   └── use-theme.ts   # HSL/Design Tokens theme hooks
-    │
-    └── utils/             # Business Logic & Helpers
-        ├── examEngine.ts  # Algorithm for generating/evaluating exams
-        ├── storage.ts     # Wrapper for AsyncStorage
-        └── theme.ts       # HSL palette design token system
+├── theme/                # Semantic light/dark tokens + validated data palette
+├── components/
+│   ├── ui/               # Screen, Grid, Card, Button, Sheet, StatTile, …
+│   ├── charts/           # Score trend, subject mastery, streak strip
+│   ├── exam/             # QuestionCard, AnswerOption, FeedbackCard, ResultsChart
+│   ├── report/           # Report-a-question sheet
+│   └── auth/             # Google / Microsoft provider buttons
+│
+├── contexts/             # ExamContext (quiz engine), AuthContext (identity)
+├── services/             # cloud.ts, sync.ts, reports.ts, keys.ts
+├── lib/supabase.ts       # Client — null when unconfigured
+├── data/                 # questions.json, subjects.ts
+├── hooks/use-responsive.ts
+└── utils/                # examEngine.ts, stats.ts, storage.ts
+
+supabase/schema.sql       # Tables + row-level security policies
 ```
 
 ### Key Subsystems
-* **Exam Context & Engine (`src/contexts/ExamContext.tsx` & `src/utils/examEngine.ts`):** Orchestrates the generation of mock tests, tracks user answers, manages the countdown timer, computes final scores, and grades topics.
-* **Theme System (`src/utils/theme.ts`):** Defines a custom Dark-Navy theme using HSL color tokens for seamless design adaptations on mobile and web platforms.
+* **Exam engine (`src/utils/examEngine.ts`)** — pure. Weighted subject allocation via the Hamilton
+  largest-remainder method, optional weak-question prioritisation, and the official pass rule.
+* **Exam state (`src/contexts/ExamContext.tsx`)** — one reducer owning selection, answers, the
+  countdown, and persistence. `startExam` is async (it consults the mastery table) so callers await
+  it before navigating.
+* **Storage & sync** — `utils/storage.ts` is local-first and never throws; `services/sync.ts` merges
+  device and account data by id when a user is signed in.
+* **Theme (`src/theme/`)** — semantic tokens for both schemes. Subject colours come from
+  `theme.subject(key)`, a palette whose hues *and order* were validated for colour-vision separation
+  on both surfaces.
 
 ---
 

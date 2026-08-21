@@ -1,17 +1,20 @@
-import React, { useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, Pressable } from 'react-native';
+import React, { useMemo, useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MotiView } from 'moti';
-import { SUBJECTS, SUBJECT_KEYS, SubjectKey } from '@/data/subjects';
-import { useExam, ExamConfig } from '@/contexts/ExamContext';
+
+import Screen from '@/components/ui/Screen';
 import Card from '@/components/ui/Card';
 import Button from '@/components/ui/Button';
-import { colors, spacing, fontSize, fontFamily, borderRadius } from '@/utils/theme';
+import SectionHeader from '@/components/ui/SectionHeader';
+import { SUBJECTS, SUBJECT_KEYS, SubjectKey } from '@/data/subjects';
+import { ALL_QUESTIONS, useExam } from '@/contexts/ExamContext';
+import { useAppTheme } from '@/theme';
+import { useResponsive } from '@/hooks/use-responsive';
 
 const QUESTION_COUNTS = [10, 15, 20, 30, 40];
-const TIME_OPTIONS = [
+const TIME_OPTIONS: { label: string; value: number | null }[] = [
   { label: 'Sem limite', value: null },
   { label: '30 min', value: 30 * 60 },
   { label: '60 min', value: 60 * 60 },
@@ -22,310 +25,252 @@ const TIME_OPTIONS = [
 
 export default function SetupScreen() {
   const router = useRouter();
+  const theme = useAppTheme();
+  const { isMedium } = useResponsive();
   const { startExam } = useExam();
-  const insets = useSafeAreaInsets();
 
   const [questionCount, setQuestionCount] = useState(20);
   const [selectedSubjects, setSelectedSubjects] = useState<SubjectKey[]>([]);
   const [timeLimit, setTimeLimit] = useState<number | null>(null);
+  const [starting, setStarting] = useState(false);
 
   const toggleSubject = (subject: SubjectKey) => {
-    setSelectedSubjects(prev =>
-      prev.includes(subject)
-        ? prev.filter(s => s !== subject)
-        : [...prev, subject]
+    setSelectedSubjects((prev) =>
+      prev.includes(subject) ? prev.filter((s) => s !== subject) : [...prev, subject],
     );
   };
 
-  const handleStart = () => {
-    const config: ExamConfig = {
-      questionCount,
+  /** How many questions actually exist for the current subject choice. */
+  const availableCount = useMemo(() => {
+    if (selectedSubjects.length === 0) return ALL_QUESTIONS.length;
+    return ALL_QUESTIONS.filter((question) =>
+      selectedSubjects.includes(question.subject as SubjectKey),
+    ).length;
+  }, [selectedSubjects]);
+
+  const effectiveCount = Math.min(questionCount, availableCount);
+
+  const handleStart = async () => {
+    setStarting(true);
+    const count = await startExam('custom', {
+      questionCount: effectiveCount,
       subjects: selectedSubjects,
       timeLimit,
-    };
-    startExam('custom', config);
-    router.push('/exam/custom');
+    });
+    setStarting(false);
+    if (count > 0) router.replace('/exam/custom');
   };
 
+  const styles = useMemo(
+    () =>
+      StyleSheet.create({
+        header: {
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: theme.spacing.md,
+          paddingTop: theme.spacing.lg,
+          marginBottom: theme.spacing.xl,
+        },
+        back: {
+          width: 40,
+          height: 40,
+          borderRadius: 20,
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundColor: theme.colors.bgSunken,
+        },
+        title: { ...theme.type.h1, color: theme.colors.text, flex: 1 },
+        chips: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.spacing.sm },
+        chip: {
+          paddingHorizontal: theme.spacing.lg,
+          paddingVertical: 11,
+          borderRadius: theme.radius.full,
+          borderWidth: 1.5,
+          borderColor: theme.colors.border,
+          backgroundColor: theme.colors.surface,
+          minHeight: 44,
+          justifyContent: 'center',
+        },
+        chipActive: {
+          borderColor: theme.colors.primary,
+          backgroundColor: theme.colors.primarySoft,
+        },
+        chipText: { ...theme.type.label, color: theme.colors.textSecondary },
+        chipTextActive: { color: theme.colors.primary },
+        section: { marginBottom: theme.spacing.xl },
+        subjectGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.spacing.sm },
+        subjectChip: {
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: theme.spacing.sm,
+          paddingHorizontal: theme.spacing.md,
+          paddingVertical: 11,
+          borderRadius: theme.radius.md,
+          borderWidth: 1.5,
+          borderColor: theme.colors.border,
+          backgroundColor: theme.colors.surface,
+          minHeight: 46,
+          flexBasis: isMedium ? '31%' : '47%',
+          flexGrow: 1,
+        },
+        subjectLabel: { ...theme.type.label, flex: 1 },
+        summary: {
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: theme.spacing.md,
+          marginBottom: theme.spacing.lg,
+        },
+        summaryIcon: {
+          width: 44,
+          height: 44,
+          borderRadius: 14,
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundColor: theme.colors.primarySoft,
+        },
+        summaryText: { flex: 1, gap: 2 },
+        summaryTitle: { ...theme.type.label, color: theme.colors.text },
+        summaryMeta: { ...theme.type.caption, color: theme.colors.textMuted },
+      }),
+    [theme, isMedium],
+  );
+
   return (
-    <View style={[styles.container, { paddingTop: insets.top }]}>
+    <Screen
+      width="content"
+      footer={
+        <Button
+          title={`Começar · ${effectiveCount} perguntas`}
+          onPress={handleStart}
+          loading={starting}
+          disabled={availableCount === 0}
+          fullWidth
+          size="lg"
+        />
+      }
+    >
       <View style={styles.header}>
-        <Pressable onPress={() => router.back()} style={styles.backButton}>
-          <Ionicons name="arrow-back" size={24} color={colors.white} />
+        <Pressable
+          onPress={() => router.back()}
+          style={styles.back}
+          accessibilityRole="button"
+          accessibilityLabel="Voltar"
+        >
+          <Ionicons name="arrow-back" size={20} color={theme.colors.text} />
         </Pressable>
-        <Text style={styles.title}>Exame Personalizado</Text>
+        <Text style={styles.title}>Personalizado</Text>
       </View>
 
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
+      <MotiView
+        from={{ opacity: 0, translateY: 16 }}
+        animate={{ opacity: 1, translateY: 0 }}
+        transition={{ type: 'timing', duration: theme.duration.slow }}
       >
-        {/* Question Count */}
-        <MotiView
-          from={{ opacity: 0, translateY: 20 }}
-          animate={{ opacity: 1, translateY: 0 }}
-          transition={{ type: 'timing', duration: 400 }}
-        >
-          <Text style={styles.sectionTitle}>Número de Perguntas</Text>
-          <View style={styles.optionsRow}>
-            {QUESTION_COUNTS.map(count => (
+        <Card style={styles.summary}>
+          <View style={styles.summaryIcon}>
+            <Ionicons name="options" size={20} color={theme.colors.primary} />
+          </View>
+          <View style={styles.summaryText}>
+            <Text style={styles.summaryTitle}>
+              {effectiveCount} perguntas ·{' '}
+              {timeLimit ? `${Math.round(timeLimit / 60)} min` : 'sem limite'}
+            </Text>
+            <Text style={styles.summaryMeta}>
+              {selectedSubjects.length === 0
+                ? 'Todas as matérias, com o peso do exame real'
+                : `${selectedSubjects.length} ${selectedSubjects.length === 1 ? 'matéria' : 'matérias'} · ${availableCount} disponíveis`}
+            </Text>
+          </View>
+        </Card>
+      </MotiView>
+
+      <View style={styles.section}>
+        <SectionHeader title="Número de perguntas" />
+        <View style={styles.chips}>
+          {QUESTION_COUNTS.map((count) => {
+            const active = questionCount === count;
+            const disabled = count > availableCount;
+            return (
               <Pressable
                 key={count}
                 onPress={() => setQuestionCount(count)}
-                style={[
-                  styles.optionChip,
-                  questionCount === count && styles.optionChipActive,
-                ]}
+                disabled={disabled}
+                style={[styles.chip, active && styles.chipActive, disabled && { opacity: 0.4 }]}
+                accessibilityRole="radio"
+                accessibilityState={{ selected: active, disabled }}
               >
-                <Text style={[
-                  styles.optionChipText,
-                  questionCount === count && styles.optionChipTextActive,
-                ]}>
-                  {count}
-                </Text>
+                <Text style={[styles.chipText, active && styles.chipTextActive]}>{count}</Text>
               </Pressable>
-            ))}
-          </View>
-        </MotiView>
+            );
+          })}
+        </View>
+      </View>
 
-        {/* Time Limit */}
-        <MotiView
-          from={{ opacity: 0, translateY: 20 }}
-          animate={{ opacity: 1, translateY: 0 }}
-          transition={{ type: 'timing', duration: 400, delay: 100 }}
-        >
-          <Text style={styles.sectionTitle}>Limite de Tempo</Text>
-          <View style={styles.optionsRow}>
-            {TIME_OPTIONS.map(option => (
+      <View style={styles.section}>
+        <SectionHeader title="Tempo limite" />
+        <View style={styles.chips}>
+          {TIME_OPTIONS.map((option) => {
+            const active = timeLimit === option.value;
+            return (
               <Pressable
                 key={option.label}
                 onPress={() => setTimeLimit(option.value)}
-                style={[
-                  styles.optionChip,
-                  timeLimit === option.value && styles.optionChipActive,
-                ]}
+                style={[styles.chip, active && styles.chipActive]}
+                accessibilityRole="radio"
+                accessibilityState={{ selected: active }}
               >
-                <Text style={[
-                  styles.optionChipText,
-                  timeLimit === option.value && styles.optionChipTextActive,
-                ]}>
+                <Text style={[styles.chipText, active && styles.chipTextActive]}>
                   {option.label}
                 </Text>
               </Pressable>
-            ))}
-          </View>
-        </MotiView>
-
-        {/* Subject Filter */}
-        <MotiView
-          from={{ opacity: 0, translateY: 20 }}
-          animate={{ opacity: 1, translateY: 0 }}
-          transition={{ type: 'timing', duration: 400, delay: 200 }}
-        >
-          <Text style={styles.sectionTitle}>
-            Matérias {selectedSubjects.length > 0 ? `(${selectedSubjects.length})` : '(todas)'}
-          </Text>
-          <Text style={styles.sectionSubtitle}>
-            Deixa vazio para incluir todas as matérias
-          </Text>
-          <View style={styles.subjectList}>
-            {SUBJECT_KEYS.map(key => {
-              const subject = SUBJECTS[key];
-              const isSelected = selectedSubjects.includes(key);
-              return (
-                <Pressable
-                  key={key}
-                  onPress={() => toggleSubject(key)}
-                  style={[
-                    styles.subjectChip,
-                    isSelected && {
-                      backgroundColor: `${subject.color}25`,
-                      borderColor: subject.color,
-                    },
-                  ]}
-                >
-                  <Ionicons
-                    name={subject.icon as any}
-                    size={18}
-                    color={isSelected ? subject.color : colors.stormLight}
-                  />
-                  <Text style={[
-                    styles.subjectChipText,
-                    isSelected && { color: subject.color },
-                  ]}>
-                    {subject.name}
-                  </Text>
-                  {isSelected && (
-                    <Ionicons name="checkmark-circle" size={18} color={subject.color} />
-                  )}
-                </Pressable>
-              );
-            })}
-          </View>
-        </MotiView>
-
-        {/* Summary */}
-        <MotiView
-          from={{ opacity: 0, translateY: 20 }}
-          animate={{ opacity: 1, translateY: 0 }}
-          transition={{ type: 'timing', duration: 400, delay: 300 }}
-        >
-          <Card variant="glass" style={styles.summaryCard}>
-            <Text style={styles.summaryTitle}>Resumo</Text>
-            <View style={styles.summaryRow}>
-              <Ionicons name="help-circle-outline" size={18} color={colors.ocean} />
-              <Text style={styles.summaryText}>{questionCount} perguntas</Text>
-            </View>
-            <View style={styles.summaryRow}>
-              <Ionicons name="time-outline" size={18} color={colors.gold} />
-              <Text style={styles.summaryText}>
-                {timeLimit ? `${timeLimit / 60} minutos` : 'Sem limite de tempo'}
-              </Text>
-            </View>
-            <View style={styles.summaryRow}>
-              <Ionicons name="layers-outline" size={18} color={colors.teal} />
-              <Text style={styles.summaryText}>
-                {selectedSubjects.length === 0
-                  ? 'Todas as matérias'
-                  : selectedSubjects.map(s => SUBJECTS[s].name).join(', ')}
-              </Text>
-            </View>
-          </Card>
-        </MotiView>
-      </ScrollView>
-
-      {/* Start Button */}
-      <View style={[styles.footer, { paddingBottom: insets.bottom + spacing.md }]}>
-        <Button
-          title="Iniciar Exame"
-          onPress={handleStart}
-          size="lg"
-          icon={<Ionicons name="play-circle" size={24} color={colors.white} />}
-        />
+            );
+          })}
+        </View>
       </View>
-    </View>
+
+      <View style={styles.section}>
+        <SectionHeader
+          title="Matérias"
+          subtitle="Nenhuma selecionada = todas, com o peso oficial"
+        />
+        <View style={styles.subjectGrid}>
+          {SUBJECT_KEYS.map((key) => {
+            const subject = SUBJECTS[key];
+            const tint = theme.subject(key);
+            const active = selectedSubjects.includes(key);
+            return (
+              <Pressable
+                key={key}
+                onPress={() => toggleSubject(key)}
+                style={[
+                  styles.subjectChip,
+                  active && {
+                    borderColor: tint,
+                    backgroundColor: theme.alpha(tint, theme.isDark ? 0.16 : 0.1),
+                  },
+                ]}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: active }}
+              >
+                <Ionicons
+                  name={active ? 'checkbox' : 'square-outline'}
+                  size={18}
+                  color={active ? tint : theme.colors.textMuted}
+                />
+                <Text
+                  style={[
+                    styles.subjectLabel,
+                    { color: active ? theme.colors.text : theme.colors.textSecondary },
+                  ]}
+                  numberOfLines={1}
+                >
+                  {subject.name}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </View>
+    </Screen>
   );
 }
-
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: colors.navy,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
-    gap: spacing.md,
-  },
-  backButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: colors.whiteAlpha10,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  title: {
-    color: colors.white,
-    fontFamily: fontFamily.headingBold,
-    fontSize: fontSize.xl,
-  },
-  scrollContent: {
-    paddingHorizontal: spacing.lg,
-    paddingBottom: 100,
-  },
-  sectionTitle: {
-    color: colors.sand,
-    fontFamily: fontFamily.headingSemibold,
-    fontSize: fontSize.lg,
-    marginTop: spacing.lg,
-    marginBottom: spacing.xs,
-  },
-  sectionSubtitle: {
-    color: colors.stormLight,
-    fontFamily: fontFamily.regular,
-    fontSize: fontSize.sm,
-    marginBottom: spacing.md,
-  },
-  optionsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.sm,
-    marginTop: spacing.sm,
-  },
-  optionChip: {
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.sm + 2,
-    borderRadius: borderRadius.full,
-    backgroundColor: colors.whiteAlpha10,
-    borderWidth: 1.5,
-    borderColor: 'transparent',
-  },
-  optionChipActive: {
-    backgroundColor: `${colors.ocean}20`,
-    borderColor: colors.ocean,
-  },
-  optionChipText: {
-    color: colors.stormLight,
-    fontFamily: fontFamily.medium,
-    fontSize: fontSize.md,
-  },
-  optionChipTextActive: {
-    color: colors.ocean,
-    fontFamily: fontFamily.semibold,
-  },
-  subjectList: {
-    gap: spacing.sm,
-  },
-  subjectChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.md,
-    borderRadius: borderRadius.md,
-    backgroundColor: colors.whiteAlpha10,
-    borderWidth: 1.5,
-    borderColor: 'transparent',
-  },
-  subjectChipText: {
-    flex: 1,
-    color: colors.stormLight,
-    fontFamily: fontFamily.medium,
-    fontSize: fontSize.md,
-  },
-  summaryCard: {
-    marginTop: spacing.lg,
-    padding: spacing.lg,
-    gap: spacing.md,
-  },
-  summaryTitle: {
-    color: colors.white,
-    fontFamily: fontFamily.headingSemibold,
-    fontSize: fontSize.lg,
-    marginBottom: spacing.xs,
-  },
-  summaryRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  summaryText: {
-    color: colors.whiteAlpha60,
-    fontFamily: fontFamily.regular,
-    fontSize: fontSize.md,
-  },
-  footer: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.md,
-    backgroundColor: colors.navy,
-    borderTopWidth: 1,
-    borderTopColor: colors.whiteAlpha10,
-  },
-});

@@ -1,61 +1,87 @@
 import React, { useEffect } from 'react';
-import { View, StyleSheet, ViewStyle } from 'react-native';
-import Animated, { useSharedValue, useAnimatedStyle, withTiming, Easing } from 'react-native-reanimated';
-import { colors, borderRadius, spacing } from '@/utils/theme';
+import { StyleSheet, View, ViewStyle, type StyleProp } from 'react-native';
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
+
+import { useAppTheme } from '@/theme';
 
 interface ProgressBarProps {
-  progress: number; // 0-1
+  /** 0–1. Values outside the range are clamped. */
+  progress: number;
   color?: string;
-  backgroundColor?: string;
+  trackColor?: string;
   height?: number;
-  style?: ViewStyle;
+  style?: StyleProp<ViewStyle>;
   animated?: boolean;
+  /** Draws a marker at this fraction, e.g. the pass threshold. */
+  threshold?: number;
 }
 
 export default function ProgressBar({
   progress,
-  color = colors.ocean,
-  backgroundColor = colors.whiteAlpha10,
-  height = 6,
+  color,
+  trackColor,
+  height = 8,
   style,
   animated = true,
+  threshold,
 }: ProgressBarProps) {
-  const animatedProgress = useSharedValue(0);
+  const theme = useAppTheme();
+  const value = useSharedValue(0);
 
   useEffect(() => {
+    const clamped = Math.min(Math.max(progress, 0), 1);
     if (animated) {
-      animatedProgress.value = withTiming(progress, {
-        duration: 500,
+      value.value = withTiming(clamped, {
+        duration: theme.duration.slow,
         easing: Easing.bezier(0.25, 0.1, 0.25, 1),
       });
     } else {
-      animatedProgress.value = progress;
+      value.value = clamped;
     }
-  }, [progress, animated]);
+  }, [progress, animated, value, theme.duration.slow]);
 
-  const fillStyle = useAnimatedStyle(() => ({
-    width: `${Math.min(Math.max(animatedProgress.value * 100, 0), 100)}%`,
-  }));
+  const fillStyle = useAnimatedStyle(() => ({ width: `${value.value * 100}%` }));
 
   return (
-    <View style={[styles.track, { backgroundColor, height, borderRadius: height / 2 }, style]}>
+    <View
+      style={[
+        styles.track,
+        {
+          backgroundColor: trackColor ?? theme.colors.bgSunken,
+          height,
+          borderRadius: height / 2,
+        },
+        style,
+      ]}
+      accessibilityRole="progressbar"
+      accessibilityValue={{ now: Math.round(progress * 100), min: 0, max: 100 }}
+    >
       <Animated.View
         style={[
           styles.fill,
-          { backgroundColor: color, borderRadius: height / 2 },
+          { backgroundColor: color ?? theme.colors.primary, borderRadius: height / 2 },
           fillStyle,
         ]}
       />
+      {threshold !== undefined ? (
+        <View
+          style={[
+            styles.threshold,
+            { left: `${Math.min(Math.max(threshold, 0), 1) * 100}%`, backgroundColor: theme.colors.textMuted },
+          ]}
+        />
+      ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  track: {
-    width: '100%',
-    overflow: 'hidden',
-  },
-  fill: {
-    height: '100%',
-  },
+  track: { width: '100%', overflow: 'hidden', justifyContent: 'center' },
+  fill: { height: '100%' },
+  threshold: { position: 'absolute', width: 2, height: '100%', opacity: 0.7 },
 });

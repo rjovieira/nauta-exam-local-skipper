@@ -1,59 +1,60 @@
-import React from 'react';
-import { View, Text, StyleSheet } from 'react-native';
+import React, { useMemo } from 'react';
+import { StyleSheet, Text, View, ViewStyle, type StyleProp } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { colors, spacing, fontSize, fontFamily, borderRadius } from '@/utils/theme';
+
+import { useAppTheme } from '@/theme';
 
 interface BadgeProps {
   label: string;
   icon?: string;
+  /** Defaults to the theme primary; pass a subject accent to tint. */
   color?: string;
   size?: 'sm' | 'md';
+  /** Solid badges invert the text onto the accent colour. */
+  solid?: boolean;
+  style?: StyleProp<ViewStyle>;
 }
 
-export default function Badge({ label, icon, color = colors.ocean, size = 'md' }: BadgeProps) {
+export default function Badge({ label, icon, color, size = 'md', solid = false, style }: BadgeProps) {
+  const theme = useAppTheme();
+  const tint = color ?? theme.colors.primary;
+
+  const styles = useMemo(
+    () =>
+      StyleSheet.create({
+        container: {
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: theme.spacing.xs,
+          paddingHorizontal: size === 'sm' ? theme.spacing.sm : theme.spacing.md,
+          paddingVertical: size === 'sm' ? 4 : 6,
+          borderRadius: theme.radius.full,
+          alignSelf: 'flex-start',
+          backgroundColor: solid ? tint : theme.alpha(tint, theme.isDark ? 0.18 : 0.12),
+          borderWidth: solid ? 0 : StyleSheet.hairlineWidth,
+          borderColor: theme.alpha(tint, 0.35),
+        },
+        text: {
+          fontFamily: theme.fontFamily.semibold,
+          fontSize: size === 'sm' ? theme.fontSize.xs : theme.fontSize.sm,
+          color: solid ? '#FFFFFF' : tint,
+        },
+      }),
+    [theme, tint, size, solid],
+  );
+
   return (
-    <View style={[
-      styles.container,
-      { backgroundColor: `${color}20` },
-      size === 'sm' && styles.containerSm,
-    ]}>
-      {icon && (
+    <View style={[styles.container, style]}>
+      {icon ? (
         <Ionicons
-          name={icon as any}
+          name={icon as never}
           size={size === 'sm' ? 12 : 14}
-          color={color}
+          color={solid ? '#FFFFFF' : tint}
         />
-      )}
-      <Text style={[
-        styles.text,
-        { color },
-        size === 'sm' && styles.textSm,
-      ]}>
+      ) : null}
+      <Text style={styles.text} numberOfLines={1}>
         {label}
       </Text>
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  container: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs + 2,
-    borderRadius: borderRadius.full,
-    alignSelf: 'flex-start',
-  },
-  containerSm: {
-    paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.xs,
-  },
-  text: {
-    fontFamily: fontFamily.medium,
-    fontSize: fontSize.sm,
-  },
-  textSm: {
-    fontSize: fontSize.xs,
-  },
-});

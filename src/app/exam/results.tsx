@@ -1,380 +1,326 @@
-import React, { useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView } from 'react-native';
+import React, { useMemo, useState } from 'react';
+import { Platform, Pressable, Share, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MotiView } from 'moti';
-import Animated, { useSharedValue, useAnimatedStyle, withTiming, withDelay, Easing } from 'react-native-reanimated';
 import { Ionicons } from '@expo/vector-icons';
-import { useExam } from '@/contexts/ExamContext';
-import { getSubjectInfo } from '@/data/subjects';
-import { formatTime } from '@/utils/examEngine';
-import ResultsChart from '@/components/exam/ResultsChart';
+
+import Screen from '@/components/ui/Screen';
 import Card from '@/components/ui/Card';
 import Button from '@/components/ui/Button';
-import { colors, spacing, fontSize, fontFamily, borderRadius } from '@/utils/theme';
+import Badge from '@/components/ui/Badge';
+import StatTile from '@/components/ui/StatTile';
+import SectionHeader from '@/components/ui/SectionHeader';
+import ResultsChart from '@/components/exam/ResultsChart';
+import ReportQuestionSheet from '@/components/report/ReportQuestionSheet';
+import { useExam } from '@/contexts/ExamContext';
+import { formatTime, type Question } from '@/utils/examEngine';
+import { OVERALL_MIN_PASS } from '@/data/subjects';
+import { useAppTheme } from '@/theme';
 
 const MODE_LABELS: Record<string, string> = {
   real: 'Exame Real',
   study: 'Modo Estudo',
   custom: 'Personalizado',
+  drill: 'Repetir erradas',
 };
 
 export default function ResultsScreen() {
   const router = useRouter();
-  const { state, resetExam } = useExam();
-  const insets = useSafeAreaInsets();
+  const theme = useAppTheme();
+  const { state, resetExam, startExam } = useExam();
   const { result } = state;
 
-  const scoreScale = useSharedValue(0);
-  const scoreOpacity = useSharedValue(0);
+  const [showReview, setShowReview] = useState(false);
+  const [reportTarget, setReportTarget] = useState<Question | null>(null);
+  const [retrying, setRetrying] = useState(false);
 
-  useEffect(() => {
-    scoreOpacity.value = withDelay(200, withTiming(1, { duration: 600 }));
-    scoreScale.value = withDelay(200, withTiming(1, {
-      duration: 800,
-      easing: Easing.bezier(0.34, 1.56, 0.64, 1),
-    }));
-  }, []);
+  const questionsById = useMemo(
+    () => new Map(state.questions.map((question) => [question.id, question])),
+    [state.questions],
+  );
 
-  const scoreAnimatedStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: scoreScale.value }],
-    opacity: scoreOpacity.value,
-  }));
+  const wrongAnswers = useMemo(
+    () => result?.answers.filter((answer) => !answer.isCorrect) ?? [],
+    [result],
+  );
 
-  const handleRetry = () => {
-    if (state.mode) {
-      resetExam();
-      router.dismissAll();
+  const goHome = () => {
+    resetExam();
+    router.dismissAll();
+    router.replace('/(tabs)');
+  };
+
+  const retry = async () => {
+    if (!state.mode) return;
+    setRetrying(true);
+    const config = state.config;
+    const count = await startExam(state.mode, config);
+    setRetrying(false);
+    if (count > 0) router.replace(`/exam/${state.mode}`);
+  };
+
+  const retryWrong = async () => {
+    const ids = wrongAnswers.map((answer) => answer.questionId);
+    if (ids.length === 0) return;
+    setRetrying(true);
+    const count = await startExam('drill', {
+      questionCount: ids.length,
+      restrictToIds: ids,
+    });
+    setRetrying(false);
+    if (count > 0) router.replace('/exam/drill');
+  };
+
+  const share = async () => {
+    if (!result) return;
+    const message = `Fiz ${result.percentage}% no simulador da Carta de Patrão Local (${result.correctAnswers}/${result.totalQuestions} certas).`;
+    try {
+      if (Platform.OS === 'web') {
+        if (navigator.share) {
+          await navigator.share({ text: message });
+        } else {
+          await navigator.clipboard.writeText(message);
+        }
+        return;
+      }
+      await Share.share({ message });
+    } catch {
+      // User dismissed the share sheet — nothing to handle.
     }
   };
 
-  const handleHome = () => {
-    resetExam();
-    router.dismissAll();
-  };
+  const styles = useMemo(
+    () =>
+      StyleSheet.create({
+        center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: theme.spacing.md },
+        centerText: { ...theme.type.body, color: theme.colors.textMuted, textAlign: 'center' },
+        heroCard: {
+          alignItems: 'center',
+          gap: theme.spacing.md,
+          marginTop: theme.spacing.lg,
+          marginBottom: theme.spacing.xl,
+        },
+        ring: {
+          width: 148,
+          height: 148,
+          borderRadius: 74,
+          borderWidth: 10,
+          alignItems: 'center',
+          justifyContent: 'center',
+        },
+        score: {
+          fontFamily: theme.fontFamily.headingBold,
+          fontSize: 46,
+          color: theme.colors.text,
+          fontVariant: ['tabular-nums'],
+        },
+        scoreUnit: { ...theme.type.caption, color: theme.colors.textMuted },
+        verdict: { ...theme.type.h1, textAlign: 'center' },
+        verdictHint: {
+          ...theme.type.bodySm,
+          color: theme.colors.textSecondary,
+          textAlign: 'center',
+          maxWidth: 360,
+        },
+        tiles: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.spacing.sm, marginBottom: theme.spacing.xl },
+        card: { marginBottom: theme.spacing.xl },
+        reviewItem: {
+          paddingVertical: theme.spacing.md,
+          borderBottomWidth: StyleSheet.hairlineWidth,
+          borderBottomColor: theme.colors.border,
+          gap: theme.spacing.sm,
+        },
+        reviewQuestion: { ...theme.type.label, color: theme.colors.text },
+        reviewLine: { flexDirection: 'row', gap: theme.spacing.sm, alignItems: 'flex-start' },
+        reviewText: { ...theme.type.bodySm, flex: 1 },
+        reviewExplanation: {
+          ...theme.type.caption,
+          color: theme.colors.textMuted,
+          lineHeight: theme.fontSize.xs * 1.6,
+        },
+        reviewFoot: { flexDirection: 'row', justifyContent: 'flex-end' },
+        reportLink: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingVertical: 6 },
+        reportLinkText: { ...theme.type.caption, color: theme.colors.textMuted },
+        actions: { gap: theme.spacing.sm, marginBottom: theme.spacing.xl },
+      }),
+    [theme],
+  );
 
   if (!result) {
     return (
-      <View style={[styles.container, styles.centerContent, { paddingTop: insets.top }]}>
-        <Ionicons name="alert-circle-outline" size={48} color={colors.coral} />
-        <Text style={styles.errorText}>Nenhum resultado disponível</Text>
-        <Button title="Voltar ao Início" onPress={handleHome} variant="secondary" />
-      </View>
+      <Screen width="content" scroll={false}>
+        <View style={styles.center}>
+          <Ionicons name="alert-circle-outline" size={44} color={theme.colors.danger} />
+          <Text style={styles.centerText}>Nenhum resultado disponível.</Text>
+          <Button title="Voltar ao início" onPress={goHome} variant="secondary" />
+        </View>
+      </Screen>
     );
   }
 
+  const tone = result.passed ? theme.colors.success : theme.colors.danger;
+  const failedSubjects = Object.entries(result.subjectResults).filter(
+    ([, subject]) => !subject.passed,
+  );
+
   return (
-    <View style={[styles.container, { paddingTop: insets.top }]}>
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-      >
-        {/* Header */}
+    <>
+      <Screen width="content">
         <MotiView
-          from={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ type: 'timing', duration: 400 }}
-          style={styles.header}
+          from={{ opacity: 0, scale: 0.9 }}
+          animate={{ opacity: 1, scale: 1 }}
+          transition={{ type: 'spring', damping: 16, stiffness: 160 }}
         >
-          <Text style={styles.modeLabel}>{MODE_LABELS[result.mode]}</Text>
-          <Text style={styles.title}>Resultados</Text>
-        </MotiView>
-
-        {/* Score Circle */}
-        <Animated.View style={[styles.scoreContainer, scoreAnimatedStyle]}>
-          <View style={[
-            styles.scoreCircle,
-            {
-              borderColor: result.passed ? colors.teal : colors.coral,
-              backgroundColor: result.passed ? `${colors.teal}10` : `${colors.coral}10`,
-            },
-          ]}>
-            <Ionicons
-              name={result.passed ? 'trophy' : 'close-circle'}
-              size={36}
-              color={result.passed ? colors.gold : colors.coral}
-            />
-            <Text style={[
-              styles.scorePercentage,
-              { color: result.passed ? colors.teal : colors.coral },
-            ]}>
-              {result.percentage}%
+          <Card style={styles.heroCard}>
+            <Badge label={MODE_LABELS[result.mode] ?? result.mode} color={theme.colors.primary} size="sm" />
+            <View
+              style={[
+                styles.ring,
+                { borderColor: tone, backgroundColor: theme.alpha(tone, theme.isDark ? 0.14 : 0.08) },
+              ]}
+            >
+              <Text style={styles.score}>{result.percentage}%</Text>
+              <Text style={styles.scoreUnit}>
+                {result.correctAnswers}/{result.totalQuestions}
+              </Text>
+            </View>
+            <Text style={[styles.verdict, { color: tone }]}>
+              {result.passed ? 'Aprovado' : 'Não aprovado'}
             </Text>
-            <Text style={[
-              styles.scoreLabel,
-              { color: result.passed ? colors.tealLight : colors.coralLight },
-            ]}>
-              {result.passed ? 'Aprovado!' : 'Reprovado'}
+            <Text style={styles.verdictHint}>
+              {result.passed
+                ? 'Atingiste o mínimo global e todos os mínimos por matéria.'
+                : result.percentage < OVERALL_MIN_PASS
+                  ? `Precisas de pelo menos ${OVERALL_MIN_PASS}% no total.`
+                  : `Atingiste o total, mas ficaste abaixo do mínimo em ${failedSubjects.length} ${failedSubjects.length === 1 ? 'matéria' : 'matérias'}.`}
             </Text>
-          </View>
-        </Animated.View>
-
-        {/* Stats Row */}
-        <MotiView
-          from={{ opacity: 0, translateY: 20 }}
-          animate={{ opacity: 1, translateY: 0 }}
-          transition={{ type: 'timing', duration: 400, delay: 400 }}
-          style={styles.statsRow}
-        >
-          <View style={styles.statItem}>
-            <Ionicons name="checkmark-circle" size={22} color={colors.teal} />
-            <Text style={styles.statNumber}>{result.correctAnswers}</Text>
-            <Text style={styles.statLabel}>Corretas</Text>
-          </View>
-          <View style={styles.statDivider} />
-          <View style={styles.statItem}>
-            <Ionicons name="close-circle" size={22} color={colors.coral} />
-            <Text style={styles.statNumber}>{result.totalQuestions - result.correctAnswers}</Text>
-            <Text style={styles.statLabel}>Incorretas</Text>
-          </View>
-          <View style={styles.statDivider} />
-          <View style={styles.statItem}>
-            <Ionicons name="time" size={22} color={colors.gold} />
-            <Text style={styles.statNumber}>{formatTime(result.timeSpent)}</Text>
-            <Text style={styles.statLabel}>Tempo</Text>
-          </View>
-        </MotiView>
-
-        {/* Subject Breakdown */}
-        <MotiView
-          from={{ opacity: 0, translateY: 20 }}
-          animate={{ opacity: 1, translateY: 0 }}
-          transition={{ type: 'timing', duration: 400, delay: 600 }}
-        >
-          <Card style={styles.chartCard}>
-            <ResultsChart subjectResults={result.subjectResults} />
           </Card>
         </MotiView>
 
-        {/* Answer Review */}
-        <MotiView
-          from={{ opacity: 0, translateY: 20 }}
-          animate={{ opacity: 1, translateY: 0 }}
-          transition={{ type: 'timing', duration: 400, delay: 800 }}
-        >
-          <Text style={styles.reviewTitle}>Revisão das Respostas</Text>
-          {result.answers.map((answer, index) => {
-            const question = state.questions[index];
-            if (!question) return null;
-            const subject = getSubjectInfo(question.subject);
-            return (
-              <Card key={answer.questionId} style={styles.reviewCard}>
-                <View style={styles.reviewHeader}>
-                  <View style={[
-                    styles.reviewIndicator,
-                    { backgroundColor: answer.isCorrect ? colors.teal : colors.coral },
-                  ]} />
-                  <Text style={styles.reviewNumber}>#{index + 1}</Text>
-                  <View style={[styles.reviewBadge, { backgroundColor: `${subject?.color || colors.ocean}20` }]}>
-                    <Text style={[styles.reviewBadgeText, { color: subject?.color || colors.ocean }]}>
-                      {subject?.name || question.subject}
-                    </Text>
-                  </View>
-                </View>
-                <Text style={styles.reviewQuestion} numberOfLines={2}>
-                  {question.question}
-                </Text>
-                <View style={styles.reviewAnswer}>
-                  {answer.selectedAnswer !== null ? (
-                    <Text style={[
-                      styles.reviewAnswerText,
-                      { color: answer.isCorrect ? colors.teal : colors.coral },
-                    ]}>
-                      Tua resposta: {question.options[answer.selectedAnswer]}
-                    </Text>
-                  ) : (
-                    <Text style={[styles.reviewAnswerText, { color: colors.storm }]}>
-                      Sem resposta
-                    </Text>
-                  )}
-                  {!answer.isCorrect && (
-                    <Text style={[styles.reviewAnswerText, { color: colors.teal }]}>
-                      Correta: {question.options[answer.correctAnswer]}
-                    </Text>
-                  )}
+        <View style={styles.tiles}>
+          <StatTile
+            label="Certas"
+            value={result.correctAnswers}
+            unit={`/${result.totalQuestions}`}
+            icon="checkmark-circle-outline"
+            tint={theme.colors.success}
+          />
+          <StatTile
+            label="Tempo"
+            value={formatTime(result.timeSpent)}
+            icon="time-outline"
+            tint={theme.colors.info}
+          />
+          <StatTile
+            label="Erradas"
+            value={wrongAnswers.length}
+            icon="close-circle-outline"
+            tint={theme.colors.danger}
+          />
+        </View>
+
+        <SectionHeader title="Por matéria" />
+        <Card style={styles.card}>
+          <ResultsChart subjectResults={result.subjectResults} />
+        </Card>
+
+        {wrongAnswers.length > 0 ? (
+          <>
+            <SectionHeader
+              title="Rever erradas"
+              subtitle={`${wrongAnswers.length} ${wrongAnswers.length === 1 ? 'pergunta' : 'perguntas'}`}
+              actionLabel={showReview ? 'Esconder' : 'Mostrar'}
+              onAction={() => setShowReview((value) => !value)}
+            />
+            {showReview ? (
+              <Card style={styles.card} padded={false}>
+                <View style={{ paddingHorizontal: theme.spacing.lg }}>
+                  {wrongAnswers.map((answer, index) => {
+                    const question = questionsById.get(answer.questionId);
+                    if (!question) return null;
+                    return (
+                      <View
+                        key={answer.questionId}
+                        style={[
+                          styles.reviewItem,
+                          index === wrongAnswers.length - 1 && { borderBottomWidth: 0 },
+                        ]}
+                      >
+                        <Text style={styles.reviewQuestion}>{question.question}</Text>
+
+                        {answer.selectedAnswer !== null ? (
+                          <View style={styles.reviewLine}>
+                            <Ionicons name="close-circle" size={16} color={theme.colors.danger} />
+                            <Text style={[styles.reviewText, { color: theme.colors.danger }]}>
+                              {question.options[answer.selectedAnswer]}
+                            </Text>
+                          </View>
+                        ) : (
+                          <View style={styles.reviewLine}>
+                            <Ionicons name="remove-circle" size={16} color={theme.colors.textMuted} />
+                            <Text style={[styles.reviewText, { color: theme.colors.textMuted }]}>
+                              Sem resposta
+                            </Text>
+                          </View>
+                        )}
+
+                        <View style={styles.reviewLine}>
+                          <Ionicons name="checkmark-circle" size={16} color={theme.colors.success} />
+                          <Text style={[styles.reviewText, { color: theme.colors.success }]}>
+                            {question.options[question.correctAnswer]}
+                          </Text>
+                        </View>
+
+                        <Text style={styles.reviewExplanation}>{question.explanation}</Text>
+
+                        <View style={styles.reviewFoot}>
+                          <Pressable
+                            onPress={() => setReportTarget(question)}
+                            style={styles.reportLink}
+                            accessibilityRole="button"
+                            accessibilityLabel="Reportar esta pergunta"
+                            hitSlop={6}
+                          >
+                            <Ionicons name="flag-outline" size={13} color={theme.colors.textMuted} />
+                            <Text style={styles.reportLinkText}>Reportar</Text>
+                          </Pressable>
+                        </View>
+                      </View>
+                    );
+                  })}
                 </View>
               </Card>
-            );
-          })}
-        </MotiView>
-      </ScrollView>
+            ) : null}
+          </>
+        ) : null}
 
-      {/* Action Buttons */}
-      <View style={[styles.footer, { paddingBottom: insets.bottom + spacing.sm }]}>
-        <Button
-          title="Início"
-          variant="secondary"
-          size="md"
-          onPress={handleHome}
-          icon={<Ionicons name="home-outline" size={20} color={colors.ocean} />}
-          style={styles.footerButton}
-        />
-        <Button
-          title="Tentar Novamente"
-          variant="primary"
-          size="md"
-          onPress={handleRetry}
-          icon={<Ionicons name="refresh" size={20} color={colors.white} />}
-          style={styles.footerButton}
-        />
-      </View>
-    </View>
+        <View style={styles.actions}>
+          {wrongAnswers.length > 0 ? (
+            <Button
+              title={`Praticar as ${wrongAnswers.length} erradas`}
+              onPress={retryWrong}
+              loading={retrying}
+              fullWidth
+              icon={<Ionicons name="refresh" size={18} color="#FFFFFF" />}
+            />
+          ) : null}
+          <Button
+            title="Repetir sessão"
+            onPress={retry}
+            variant={wrongAnswers.length > 0 ? 'secondary' : 'primary'}
+            loading={retrying}
+            fullWidth
+          />
+          <Button title="Partilhar resultado" onPress={share} variant="subtle" fullWidth />
+          <Button title="Voltar ao início" onPress={goHome} variant="ghost" fullWidth />
+        </View>
+      </Screen>
+
+      <ReportQuestionSheet
+        visible={reportTarget !== null}
+        onClose={() => setReportTarget(null)}
+        question={reportTarget}
+      />
+    </>
   );
 }
-
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: colors.navy,
-  },
-  centerContent: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.md,
-  },
-  errorText: {
-    color: colors.sand,
-    fontFamily: fontFamily.headingSemibold,
-    fontSize: fontSize.xl,
-  },
-  scrollContent: {
-    paddingHorizontal: spacing.lg,
-    paddingBottom: 120,
-  },
-  header: {
-    paddingTop: spacing.lg,
-    alignItems: 'center',
-    marginBottom: spacing.lg,
-  },
-  modeLabel: {
-    color: colors.ocean,
-    fontFamily: fontFamily.semibold,
-    fontSize: fontSize.sm,
-    textTransform: 'uppercase',
-    letterSpacing: 1,
-    marginBottom: spacing.xs,
-  },
-  title: {
-    color: colors.white,
-    fontFamily: fontFamily.headingBold,
-    fontSize: fontSize.xxl,
-  },
-  scoreContainer: {
-    alignItems: 'center',
-    marginBottom: spacing.xl,
-  },
-  scoreCircle: {
-    width: 180,
-    height: 180,
-    borderRadius: 90,
-    borderWidth: 4,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.xs,
-  },
-  scorePercentage: {
-    fontFamily: fontFamily.headingBold,
-    fontSize: 48,
-  },
-  scoreLabel: {
-    fontFamily: fontFamily.headingSemibold,
-    fontSize: fontSize.lg,
-  },
-  statsRow: {
-    flexDirection: 'row',
-    backgroundColor: colors.deepSea,
-    borderRadius: borderRadius.lg,
-    padding: spacing.lg,
-    marginBottom: spacing.lg,
-    borderWidth: 1,
-    borderColor: colors.whiteAlpha10,
-  },
-  statItem: {
-    flex: 1,
-    alignItems: 'center',
-    gap: spacing.xs,
-  },
-  statDivider: {
-    width: 1,
-    backgroundColor: colors.whiteAlpha10,
-  },
-  statNumber: {
-    color: colors.white,
-    fontFamily: fontFamily.headingBold,
-    fontSize: fontSize.xl,
-  },
-  statLabel: {
-    color: colors.whiteAlpha60,
-    fontFamily: fontFamily.regular,
-    fontSize: fontSize.xs,
-  },
-  chartCard: {
-    padding: spacing.lg,
-    marginBottom: spacing.lg,
-  },
-  reviewTitle: {
-    color: colors.white,
-    fontFamily: fontFamily.headingSemibold,
-    fontSize: fontSize.xl,
-    marginBottom: spacing.md,
-  },
-  reviewCard: {
-    padding: spacing.md,
-    marginBottom: spacing.sm,
-  },
-  reviewHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    marginBottom: spacing.sm,
-  },
-  reviewIndicator: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
-  reviewNumber: {
-    color: colors.whiteAlpha60,
-    fontFamily: fontFamily.bold,
-    fontSize: fontSize.sm,
-  },
-  reviewBadge: {
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 2,
-    borderRadius: borderRadius.full,
-  },
-  reviewBadgeText: {
-    fontFamily: fontFamily.medium,
-    fontSize: fontSize.xs,
-  },
-  reviewQuestion: {
-    color: colors.sand,
-    fontFamily: fontFamily.regular,
-    fontSize: fontSize.sm,
-    lineHeight: fontSize.sm * 1.4,
-    marginBottom: spacing.sm,
-  },
-  reviewAnswer: {
-    gap: spacing.xs,
-  },
-  reviewAnswerText: {
-    fontFamily: fontFamily.medium,
-    fontSize: fontSize.sm,
-  },
-  footer: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    flexDirection: 'row',
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.md,
-    backgroundColor: colors.navy,
-    borderTopWidth: 1,
-    borderTopColor: colors.whiteAlpha10,
-    gap: spacing.md,
-  },
-  footerButton: {
-    flex: 1,
-  },
-});

@@ -1,145 +1,106 @@
-import React, { useEffect } from 'react';
-import { View, Text, StyleSheet } from 'react-native';
-import Animated, { useSharedValue, useAnimatedStyle, withTiming, Easing, withDelay } from 'react-native-reanimated';
+import React, { useMemo } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+import { MotiView } from 'moti';
 import { Ionicons } from '@expo/vector-icons';
+
 import { SUBJECTS, SubjectKey } from '@/data/subjects';
-import { SubjectResult } from '@/utils/examEngine';
-import { colors, spacing, fontSize, fontFamily, borderRadius } from '@/utils/theme';
+import { useAppTheme } from '@/theme';
+import type { SubjectResult } from '@/utils/examEngine';
 
 interface ResultsChartProps {
   subjectResults: Record<SubjectKey, SubjectResult>;
 }
 
-function SubjectBar({ subject, result, index }: { subject: string; result: SubjectResult; index: number }) {
-  const width = useSharedValue(0);
-  const subjectInfo = SUBJECTS[subject as SubjectKey];
-
-  useEffect(() => {
-    width.value = withDelay(
-      index * 150,
-      withTiming(result.percentage, { duration: 800, easing: Easing.bezier(0.25, 0.1, 0.25, 1) })
-    );
-  }, [result.percentage]);
-
-  const barStyle = useAnimatedStyle(() => ({
-    width: `${Math.min(width.value, 100)}%`,
-  }));
-
-  if (!subjectInfo) return null;
-
-  return (
-    <View style={styles.barContainer}>
-      <View style={styles.barHeader}>
-        <View style={styles.barLabel}>
-          <Ionicons name={subjectInfo.icon as any} size={16} color={subjectInfo.color} />
-          <Text style={styles.barName}>{subjectInfo.name}</Text>
-        </View>
-        <View style={styles.barMeta}>
-          <Text style={[
-            styles.barPercentage,
-            { color: result.passed ? colors.teal : colors.coral },
-          ]}>
-            {result.percentage}%
-          </Text>
-          <Text style={styles.barMinimum}>mín. {result.minPass}%</Text>
-        </View>
-      </View>
-      <View style={styles.barTrack}>
-        <Animated.View
-          style={[
-            styles.barFill,
-            { backgroundColor: result.passed ? colors.teal : colors.coral },
-            barStyle,
-          ]}
-        />
-        <View
-          style={[
-            styles.barThreshold,
-            { left: `${result.minPass}%` },
-          ]}
-        />
-      </View>
-    </View>
-  );
-}
-
+/**
+ * Per-subject breakdown of one attempt. Pass/fail is carried by an icon and
+ * the "mín." label as well as colour, since it is the decisive information.
+ */
 export default function ResultsChart({ subjectResults }: ResultsChartProps) {
-  const entries = Object.entries(subjectResults);
+  const theme = useAppTheme();
+  const entries = Object.entries(subjectResults) as [SubjectKey, SubjectResult][];
+
+  const styles = useMemo(
+    () =>
+      StyleSheet.create({
+        container: { gap: theme.spacing.lg },
+        row: { gap: 7 },
+        header: {
+          flexDirection: 'row',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: theme.spacing.sm,
+        },
+        label: { flexDirection: 'row', alignItems: 'center', gap: theme.spacing.sm, flex: 1 },
+        name: { ...theme.type.label, color: theme.colors.text },
+        meta: { flexDirection: 'row', alignItems: 'center', gap: theme.spacing.sm },
+        percentage: {
+          fontFamily: theme.fontFamily.headingBold,
+          fontSize: theme.fontSize.md,
+          fontVariant: ['tabular-nums'],
+        },
+        minimum: { ...theme.type.caption, color: theme.colors.textMuted },
+        track: {
+          height: 10,
+          backgroundColor: theme.colors.bgSunken,
+          borderRadius: 5,
+          overflow: 'hidden',
+        },
+        fill: { height: '100%', borderRadius: 5 },
+        thresholdWrap: { justifyContent: 'center' },
+        threshold: {
+          position: 'absolute',
+          top: -3,
+          width: 2,
+          height: 16,
+          backgroundColor: theme.colors.textMuted,
+          borderRadius: 1,
+        },
+      }),
+    [theme],
+  );
 
   return (
     <View style={styles.container}>
-      <Text style={styles.title}>Resultados por Matéria</Text>
-      {entries.map(([subject, result], index) => (
-        <SubjectBar
-          key={subject}
-          subject={subject}
-          result={result}
-          index={index}
-        />
-      ))}
+      {entries.map(([subject, result], index) => {
+        const info = SUBJECTS[subject];
+        if (!info) return null;
+        const tint = theme.subject(subject);
+        const tone = result.passed ? theme.colors.success : theme.colors.danger;
+
+        return (
+          <View key={subject} style={styles.row}>
+            <View style={styles.header}>
+              <View style={styles.label}>
+                <Ionicons name={info.icon as never} size={16} color={tint} />
+                <Text style={styles.name} numberOfLines={1}>
+                  {info.name}
+                </Text>
+              </View>
+              <View style={styles.meta}>
+                <Ionicons
+                  name={result.passed ? 'checkmark-circle' : 'alert-circle'}
+                  size={15}
+                  color={tone}
+                />
+                <Text style={[styles.percentage, { color: tone }]}>{result.percentage}%</Text>
+                <Text style={styles.minimum}>mín. {result.minPass}%</Text>
+              </View>
+            </View>
+
+            <View style={styles.thresholdWrap}>
+              <View style={styles.track}>
+                <MotiView
+                  from={{ width: '0%' }}
+                  animate={{ width: `${Math.min(result.percentage, 100)}%` }}
+                  transition={{ type: 'timing', duration: 700, delay: index * 100 }}
+                  style={[styles.fill, { backgroundColor: tint }]}
+                />
+              </View>
+              <View style={[styles.threshold, { left: `${result.minPass}%` }]} />
+            </View>
+          </View>
+        );
+      })}
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  container: {
-    gap: spacing.md,
-  },
-  title: {
-    color: colors.white,
-    fontFamily: fontFamily.headingSemibold,
-    fontSize: fontSize.xl,
-    marginBottom: spacing.sm,
-  },
-  barContainer: {
-    gap: spacing.xs,
-  },
-  barHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  barLabel: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  barName: {
-    color: colors.sand,
-    fontFamily: fontFamily.medium,
-    fontSize: fontSize.sm,
-  },
-  barMeta: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  barPercentage: {
-    fontFamily: fontFamily.bold,
-    fontSize: fontSize.sm,
-  },
-  barMinimum: {
-    color: colors.stormLight,
-    fontFamily: fontFamily.regular,
-    fontSize: fontSize.xs,
-  },
-  barTrack: {
-    height: 8,
-    backgroundColor: colors.whiteAlpha10,
-    borderRadius: 4,
-    overflow: 'hidden',
-    position: 'relative',
-  },
-  barFill: {
-    height: '100%',
-    borderRadius: 4,
-  },
-  barThreshold: {
-    position: 'absolute',
-    top: -2,
-    width: 2,
-    height: 12,
-    backgroundColor: colors.gold,
-    borderRadius: 1,
-  },
-});

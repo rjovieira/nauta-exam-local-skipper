@@ -1,232 +1,232 @@
-import React from 'react';
-import { View, Text, StyleSheet, ScrollView, Pressable } from 'react-native';
-import { useRouter } from 'expo-router';
+import React, { useCallback, useMemo, useState } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { MotiView } from 'moti';
 import { Ionicons } from '@expo/vector-icons';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { SUBJECTS, SUBJECT_KEYS, SubjectKey } from '@/data/subjects';
-import { useExam } from '@/contexts/ExamContext';
+
+import Screen from '@/components/ui/Screen';
 import Card from '@/components/ui/Card';
-import { colors, spacing, fontSize, fontFamily, borderRadius } from '@/utils/theme';
+import SectionHeader from '@/components/ui/SectionHeader';
+import ProgressBar from '@/components/ui/ProgressBar';
+import Grid from '@/components/ui/Grid';
+import { SUBJECTS, SUBJECT_KEYS, SubjectKey } from '@/data/subjects';
+import { ALL_QUESTIONS, useExam } from '@/contexts/ExamContext';
+import { getBookmarks, getMastery, type MasteryRecord } from '@/utils/storage';
+import { useAppTheme } from '@/theme';
+
+/** Per-subject counts drive both the labels and the mastery rings. */
+function useSubjectStats(mastery: Record<string, MasteryRecord>) {
+  return useMemo(() => {
+    const totals: Record<string, { total: number; seen: number; correct: number }> = {};
+    SUBJECT_KEYS.forEach((key) => {
+      totals[key] = { total: 0, seen: 0, correct: 0 };
+    });
+
+    ALL_QUESTIONS.forEach((question) => {
+      const bucket = totals[question.subject];
+      if (bucket) bucket.total += 1;
+    });
+
+    Object.values(mastery).forEach((record) => {
+      const bucket = totals[record.subject as SubjectKey];
+      if (!bucket) return;
+      bucket.seen += 1;
+      if (record.correct / Math.max(1, record.seen) >= 0.5) bucket.correct += 1;
+    });
+
+    return totals;
+  }, [mastery]);
+}
 
 export default function StudyScreen() {
   const router = useRouter();
+  const theme = useAppTheme();
   const { startExam } = useExam();
-  const insets = useSafeAreaInsets();
 
-  const handleSubjectSelect = (subject: SubjectKey) => {
-    startExam('study', {
-      questionCount: 10,
-      subjects: [subject],
-      timeLimit: null,
-    });
-    router.push('/exam/study');
+  const [mastery, setMastery] = useState<Record<string, MasteryRecord>>({});
+  const [bookmarks, setBookmarks] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+
+  useFocusEffect(
+    useCallback(() => {
+      Promise.all([getMastery(), getBookmarks()]).then(([m, b]) => {
+        setMastery(m);
+        setBookmarks(b);
+      });
+    }, []),
+  );
+
+  const subjectStats = useSubjectStats(mastery);
+
+  const start = async (config: Parameters<typeof startExam>[1], mode: 'study' | 'drill' = 'study') => {
+    if (busy) return;
+    setBusy(true);
+    const count = await startExam(mode, config);
+    setBusy(false);
+    if (count > 0) router.push(`/exam/${mode}`);
   };
 
-  const handleStudyAll = () => {
-    startExam('study', {
-      questionCount: 15,
-      subjects: [],
-      timeLimit: null,
-    });
-    router.push('/exam/study');
-  };
+  const styles = useMemo(
+    () =>
+      StyleSheet.create({
+        header: { paddingTop: theme.spacing.lg, marginBottom: theme.spacing.lg },
+        title: { ...theme.type.h1, color: theme.colors.text },
+        subtitle: {
+          ...theme.type.body,
+          color: theme.colors.textSecondary,
+          marginTop: theme.spacing.xs,
+          maxWidth: 460,
+        },
+        quickGrid: { marginBottom: theme.spacing.xl },
+        quickCard: { flexDirection: 'row', alignItems: 'center', gap: theme.spacing.md },
+        quickIcon: {
+          width: 46,
+          height: 46,
+          borderRadius: 14,
+          alignItems: 'center',
+          justifyContent: 'center',
+        },
+        quickText: { flex: 1, gap: 2 },
+        quickTitle: { ...theme.type.h3, color: theme.colors.text },
+        quickMeta: { ...theme.type.caption, color: theme.colors.textMuted },
+        subjectCard: { gap: theme.spacing.md },
+        subjectTop: { flexDirection: 'row', alignItems: 'center', gap: theme.spacing.md },
+        subjectIcon: {
+          width: 42,
+          height: 42,
+          borderRadius: 13,
+          alignItems: 'center',
+          justifyContent: 'center',
+        },
+        subjectText: { flex: 1, gap: 2 },
+        subjectName: { ...theme.type.h3, color: theme.colors.text },
+        subjectDesc: {
+          ...theme.type.caption,
+          color: theme.colors.textMuted,
+          lineHeight: theme.fontSize.xs * 1.5,
+        },
+        subjectFoot: {
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+        },
+        subjectMeta: { ...theme.type.caption, color: theme.colors.textMuted },
+        minPass: { ...theme.type.caption, color: theme.colors.textSecondary },
+      }),
+    [theme],
+  );
 
   return (
-    <View style={[styles.container, { paddingTop: insets.top }]}>
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-      >
-        <View style={styles.header}>
-          <Text style={styles.title}>Modo Estudo</Text>
-          <Text style={styles.subtitle}>
-            Escolhe uma matéria para estudar ou pratica todas juntas
-          </Text>
-        </View>
+    <Screen width="wide">
+      <View style={styles.header}>
+        <Text style={styles.title}>Modo Estudo</Text>
+        <Text style={styles.subtitle}>
+          Escolhe uma matéria ou pratica tudo. Cada resposta traz a explicação da regra.
+        </Text>
+      </View>
 
-        {/* Study All Card */}
-        <MotiView
-          from={{ opacity: 0, translateY: 20 }}
-          animate={{ opacity: 1, translateY: 0 }}
-          transition={{ type: 'timing', duration: 400 }}
-          style={styles.allCardWrapper}
+      <Grid maxColumns={3} style={styles.quickGrid}>
+        <Card
+          onPress={() => start({ questionCount: 15, subjects: [] })}
+          style={styles.quickCard}
         >
-          <Card
-            variant="gradient"
-            gradientColors={[colors.ocean, colors.deepSea]}
-            onPress={handleStudyAll}
-            style={styles.allCard}
-          >
-            <View style={styles.allCardContent}>
-              <View style={styles.allCardIcon}>
-                <Ionicons name="shuffle" size={32} color={colors.gold} />
-              </View>
-              <View style={styles.allCardText}>
-                <Text style={styles.allCardTitle}>Praticar Todas as Matérias</Text>
-                <Text style={styles.allCardSubtitle}>15 perguntas aleatórias com feedback</Text>
-              </View>
-              <Ionicons name="arrow-forward-circle" size={28} color={colors.gold} />
-            </View>
-          </Card>
+          <View style={[styles.quickIcon, { backgroundColor: theme.colors.primarySoft }]}>
+            <Ionicons name="shuffle" size={22} color={theme.colors.primary} />
+          </View>
+          <View style={styles.quickText}>
+            <Text style={styles.quickTitle}>Todas as matérias</Text>
+            <Text style={styles.quickMeta}>15 perguntas aleatórias com feedback</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={20} color={theme.colors.textMuted} />
+        </Card>
 
-          <Card
-            variant="glass"
-            onPress={() => router.push('/questions' as any)}
-            style={styles.bankCard}
-          >
-            <View style={styles.allCardContent}>
-              <View style={[styles.allCardIcon, { backgroundColor: `${colors.teal}20` }]}>
-                <Ionicons name="library-outline" size={32} color={colors.teal} />
-              </View>
-              <View style={styles.allCardText}>
-                <Text style={styles.allCardTitle}>Banco de Questões</Text>
-                <Text style={styles.allCardSubtitle}>Consulta todas as 294 perguntas e respostas</Text>
-              </View>
-              <Ionicons name="arrow-forward-circle" size={28} color={colors.teal} />
-            </View>
-          </Card>
-        </MotiView>
+        <Card
+          onPress={() =>
+            bookmarks.length > 0
+              ? start({
+                  questionCount: Math.min(20, bookmarks.length),
+                  subjects: [],
+                  restrictToIds: bookmarks,
+                })
+              : router.push('/questions')
+          }
+          style={styles.quickCard}
+        >
+          <View style={[styles.quickIcon, { backgroundColor: theme.colors.accentSoft }]}>
+            <Ionicons name="bookmark" size={22} color={theme.colors.accent} />
+          </View>
+          <View style={styles.quickText}>
+            <Text style={styles.quickTitle}>Guardadas</Text>
+            <Text style={styles.quickMeta}>
+              {bookmarks.length > 0
+                ? `${bookmarks.length} perguntas marcadas para rever`
+                : 'Marca perguntas no banco para as praticares aqui'}
+            </Text>
+          </View>
+          <Ionicons name="chevron-forward" size={20} color={theme.colors.textMuted} />
+        </Card>
 
-        {/* Subject Grid */}
-        <Text style={styles.sectionTitle}>Por Matéria</Text>
-        <View style={styles.subjectGrid}>
-          {SUBJECT_KEYS.map((key, index) => {
-            const subject = SUBJECTS[key];
-            return (
-              <MotiView
-                key={key}
-                from={{ opacity: 0, scale: 0.9 }}
-                animate={{ opacity: 1, scale: 1 }}
-                transition={{ type: 'timing', duration: 300, delay: 100 + index * 80 }}
+        <Card onPress={() => router.push('/questions')} style={styles.quickCard}>
+          <View style={[styles.quickIcon, { backgroundColor: theme.colors.infoSoft }]}>
+            <Ionicons name="library" size={22} color={theme.colors.info} />
+          </View>
+          <View style={styles.quickText}>
+            <Text style={styles.quickTitle}>Banco de questões</Text>
+            <Text style={styles.quickMeta}>{ALL_QUESTIONS.length} perguntas com explicações</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={20} color={theme.colors.textMuted} />
+        </Card>
+      </Grid>
+
+      <SectionHeader title="Por matéria" subtitle="10 perguntas focadas de cada vez" />
+
+      <Grid maxColumns={3}>
+        {SUBJECT_KEYS.map((key, index) => {
+          const subject = SUBJECTS[key];
+          const tint = theme.subject(key);
+          const stats = subjectStats[key];
+          const coverage = stats.total > 0 ? stats.seen / stats.total : 0;
+
+          return (
+            <MotiView
+              key={key}
+              from={{ opacity: 0, translateY: 16 }}
+              animate={{ opacity: 1, translateY: 0 }}
+              transition={{ type: 'timing', duration: theme.duration.slow, delay: index * 60 }}
+            >
+              <Card
+                onPress={() => start({ questionCount: 10, subjects: [key] })}
+                accent={tint}
+                style={styles.subjectCard}
+                accessibilityLabel={`Estudar ${subject.name}, ${stats.total} perguntas`}
               >
-                <Card
-                  onPress={() => handleSubjectSelect(key)}
-                  style={styles.subjectCard}
-                >
-                  <View style={[styles.subjectIconBg, { backgroundColor: `${subject.color}20` }]}>
-                    <Ionicons name={subject.icon as any} size={28} color={subject.color} />
+                <View style={styles.subjectTop}>
+                  <View
+                    style={[styles.subjectIcon, { backgroundColor: theme.alpha(tint, theme.isDark ? 0.18 : 0.12) }]}
+                  >
+                    <Ionicons name={subject.icon as never} size={20} color={tint} />
                   </View>
-                  <Text style={styles.subjectName}>{subject.name}</Text>
-                  <Text style={styles.subjectDesc} numberOfLines={2}>{subject.description}</Text>
-                  <View style={styles.subjectMeta}>
-                    <Text style={[styles.subjectMinPass, { color: subject.color }]}>
-                      Mín. {subject.minPass}%
+                  <View style={styles.subjectText}>
+                    <Text style={styles.subjectName}>{subject.name}</Text>
+                    <Text style={styles.subjectDesc} numberOfLines={2}>
+                      {subject.description}
                     </Text>
                   </View>
-                </Card>
-              </MotiView>
-            );
-          })}
-        </View>
-      </ScrollView>
-    </View>
+                </View>
+
+                <ProgressBar progress={coverage} color={tint} height={6} />
+
+                <View style={styles.subjectFoot}>
+                  <Text style={styles.subjectMeta}>
+                    {stats.seen} de {stats.total} vistas
+                  </Text>
+                  <Text style={styles.minPass}>mín. {subject.minPass}%</Text>
+                </View>
+              </Card>
+            </MotiView>
+          );
+        })}
+      </Grid>
+    </Screen>
   );
 }
-
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: colors.navy,
-  },
-  scrollContent: {
-    paddingBottom: spacing.xxl,
-  },
-  header: {
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.lg,
-    paddingBottom: spacing.md,
-  },
-  title: {
-    color: colors.white,
-    fontFamily: fontFamily.headingBold,
-    fontSize: fontSize.xxl,
-    marginBottom: spacing.xs,
-  },
-  subtitle: {
-    color: colors.whiteAlpha60,
-    fontFamily: fontFamily.regular,
-    fontSize: fontSize.md,
-  },
-  allCardWrapper: {
-    paddingHorizontal: spacing.lg,
-    marginBottom: spacing.lg,
-  },
-  allCard: {
-    padding: spacing.lg,
-  },
-  bankCard: {
-    padding: spacing.lg,
-    marginTop: spacing.md,
-  },
-  allCardContent: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-  },
-  allCardIcon: {
-    width: 56,
-    height: 56,
-    borderRadius: 16,
-    backgroundColor: colors.whiteAlpha10,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  allCardText: {
-    flex: 1,
-  },
-  allCardTitle: {
-    color: colors.white,
-    fontFamily: fontFamily.headingSemibold,
-    fontSize: fontSize.lg,
-    marginBottom: 4,
-  },
-  allCardSubtitle: {
-    color: colors.whiteAlpha60,
-    fontFamily: fontFamily.regular,
-    fontSize: fontSize.sm,
-  },
-  sectionTitle: {
-    color: colors.sand,
-    fontFamily: fontFamily.headingSemibold,
-    fontSize: fontSize.xl,
-    paddingHorizontal: spacing.lg,
-    marginBottom: spacing.md,
-  },
-  subjectGrid: {
-    paddingHorizontal: spacing.lg,
-    gap: spacing.md,
-  },
-  subjectCard: {
-    padding: spacing.lg,
-  },
-  subjectIconBg: {
-    width: 48,
-    height: 48,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: spacing.md,
-  },
-  subjectName: {
-    color: colors.white,
-    fontFamily: fontFamily.headingSemibold,
-    fontSize: fontSize.lg,
-    marginBottom: spacing.xs,
-  },
-  subjectDesc: {
-    color: colors.whiteAlpha60,
-    fontFamily: fontFamily.regular,
-    fontSize: fontSize.sm,
-    marginBottom: spacing.sm,
-    lineHeight: fontSize.sm * 1.4,
-  },
-  subjectMeta: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  subjectMinPass: {
-    fontFamily: fontFamily.semibold,
-    fontSize: fontSize.xs,
-  },
-});

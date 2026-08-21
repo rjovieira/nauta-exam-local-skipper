@@ -1,12 +1,15 @@
 import { Stack } from 'expo-router';
-import { colors } from '@/utils/theme';
+
+import { useAppTheme } from '@/theme';
 
 export default function ExamLayout() {
+  const theme = useAppTheme();
+
   return (
     <Stack
       screenOptions={{
         headerShown: false,
-        contentStyle: { backgroundColor: colors.navy },
+        contentStyle: { backgroundColor: theme.colors.bg },
         animation: 'slide_from_right',
       }}
     >
